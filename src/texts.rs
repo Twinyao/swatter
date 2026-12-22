@@ -1,0 +1,121 @@
+use crate::settings::Language;
+
+pub struct Texts {
+    pub window_title: &'static str,
+    pub settings: &'static str,
+    pub exit: &'static str,
+    pub target: &'static str,
+    pub start_again: &'static str,
+    pub closed: &'static str,
+    pub closing: &'static str,
+    pub click_to_start_again: &'static str,
+    pub protected: &'static str,
+    pub several_copies: &'static str,
+    pub click_its_window: &'static str,
+    pub not_closed: &'static str,
+    pub needs_rights: &'static str,
+    pub not_started: &'static str,
+    pub hotkey_taken: &'static str,
+    pub hotkey_not_allowed: &'static str,
+    pub hotkey_repeated: &'static str,
+    pub press_keys: &'static str,
+    pub close_window: &'static str,
+    pub close_by_click: &'static str,
+    pub on_close: &'static str,
+    pub ask: &'static str,
+    pub hide: &'static str,
+    pub hide_or_exit: &'static str,
+    pub remember: &'static str,
+    pub autostart: &'static str,
+    pub autostart_failed: &'static str,
+    pub theme: &'static str,
+    pub theme_dark: &'static str,
+    pub theme_light: &'static str,
+    pub language: &'static str,
+    pub as_in_system: &'static str,
+}
+
+impl Texts {
+    pub const ALL: [&'static Self; 2] = [&RUSSIAN, &ENGLISH];
+
+    pub fn for_language(language: Language) -> &'static Self {
+        let is_russian = match language {
+            Language::Russian => true,
+            Language::English => false,
+            Language::System => {
+                sys_locale::get_locale().is_some_and(|locale| locale.starts_with("ru"))
+            }
+        };
+        if is_russian { &RUSSIAN } else { &ENGLISH }
+    }
+}
+
+static RUSSIAN: Texts = Texts {
+    window_title: "Swatter – Настройки",
+    settings: "Настройки",
+    exit: "Выйти",
+    target: "xkill",
+    start_again: "Запустить снова",
+    closed: "Закрыто",
+    closing: "Закрывается",
+    click_to_start_again: "Нажмите, чтобы запустить снова",
+    protected: "Эту программу закрывать нельзя",
+    several_copies: "Открыто несколько копий программы",
+    click_its_window: "Нажмите на окно той, которую нужно закрыть",
+    not_closed: "Не удалось закрыть",
+    needs_rights: "Нужны права администратора: включите запуск вместе с Windows",
+    not_started: "Не удалось запустить",
+    hotkey_taken: "Сочетание занято другой программой",
+    hotkey_not_allowed: "Такое сочетание использовать нельзя",
+    hotkey_repeated: "Сочетания должны отличаться",
+    press_keys: "Нажмите клавиши…",
+    close_window: "Закрыть активное окно",
+    close_by_click: "Закрыть кликом по окну",
+    on_close: "При закрытии окна",
+    ask: "Спрашивать",
+    hide: "Свернуть в трей",
+    hide_or_exit: "Выйти из Swatter или свернуть в трей?",
+    remember: "Запомнить выбор",
+    autostart: "Запускать вместе с Windows",
+    autostart_failed: "Не удалось изменить автозапуск",
+    theme: "Тема",
+    theme_dark: "Тёмная",
+    theme_light: "Светлая",
+    language: "Язык",
+    as_in_system: "Как в системе",
+};
+
+static ENGLISH: Texts = Texts {
+    window_title: "Swatter – Settings",
+    settings: "Settings",
+    exit: "Exit",
+    target: "xkill",
+    start_again: "Start again",
+    closed: "Closed",
+    closing: "Closing",
+    click_to_start_again: "Click to start it again",
+    protected: "This program must not be closed",
+    several_copies: "Several copies of the program are open",
+    click_its_window: "Click the window of the copy you want to close",
+    not_closed: "Could not close",
+    needs_rights: "Administrator rights are needed: turn on \"Start with Windows\"",
+    not_started: "Could not start",
+    hotkey_taken: "Another program already uses this hotkey",
+    hotkey_not_allowed: "This hotkey cannot be used",
+    hotkey_repeated: "The hotkeys must differ",
+    press_keys: "Press keys…",
+    close_window: "Close the active window",
+    close_by_click: "Close the clicked window",
+    on_close: "On window close",
+    ask: "Ask",
+    hide: "Minimize to tray",
+    hide_or_exit: "Exit Swatter or minimize it to the tray?",
+    remember: "Remember my choice",
+    autostart: "Start with Windows",
+    autostart_failed: "Could not change autostart",
+    theme: "Theme",
+    theme_dark: "Dark",
+    theme_light: "Light",
+    language: "Language",
+    as_in_system: "Same as system",
+};
