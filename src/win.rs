@@ -135,7 +135,10 @@ pub fn current_process() -> Handle {
 }
 
 pub fn user_id() -> io::Result<String> {
-    let token = process_token(&current_process(), TOKEN_QUERY)?;
+    token_user_id(&process_token(&current_process(), TOKEN_QUERY)?)
+}
+
+pub fn token_user_id(token: &Handle) -> io::Result<String> {
     let mut buffer = [0_u64; TOKEN_USER_WORDS];
     let mut returned = 0;
     check(unsafe {

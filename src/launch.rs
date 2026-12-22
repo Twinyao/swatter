@@ -78,6 +78,10 @@ impl Launch {
     }
 }
 
+pub fn session_user_id() -> io::Result<String> {
+    win::token_user_id(&shell_token()?)
+}
+
 fn shell_token() -> io::Result<Handle> {
     let mut id = 0;
     unsafe { GetWindowThreadProcessId(GetShellWindow(), &raw mut id) };

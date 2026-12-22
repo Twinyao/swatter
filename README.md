@@ -26,7 +26,7 @@ Swatter lives in the Windows tray and kills hung programs with a hotkey or a sin
 - **Undo a wrong swat.** Click the notification or use the tray menu to start the program again.
 - **Quiet.** No network access and no keyboard hooks, so typing is never slowed down.
 - **Careful.** It refuses to kill Windows itself.
-- **Simple.** One `.exe`, English and Russian, dark and light theme.
+- **Simple.** Installer or a single portable `.exe`, English and Russian, dark and light theme.
 
 ## Hotkeys
 
@@ -42,9 +42,14 @@ Both can be changed in the settings.
 
 ## Download
 
-Get `swatter.exe` from the [latest release](../../releases/latest) and run it. A fly swatter needs no installation: the icon appears in the tray, click it to open the settings.
+The [latest release](../../releases/latest) has two files:
 
-The file is not signed yet, so Windows may warn about an unknown publisher. Choose **More info → Run anyway**.
+- **`swatter-setup.exe`** installs Swatter into a folder and drive of your choice, adds it to the Start menu and can turn on **Start with Windows**. Remove it in **Settings → Apps** like any other program.
+- **`swatter.exe`** is portable: just run it.
+
+The icon appears in the tray, click it to open the settings.
+
+The files are not signed yet, so Windows may warn about an unknown publisher. Choose **More info → Run anyway**.
 
 ## Settings
 
@@ -74,13 +79,15 @@ Windows system processes, the Start menu and search, File Explorer (it also draw
 
 ## Administrator rights
 
-Without them Swatter cannot kill programs that run as administrator. **Start with Windows** solves this: after one prompt it copies `swatter.exe` to `C:\Program Files\Swatter` and creates a `Swatter` task in Task Scheduler. The copy lives in a folder that only administrators can change, so other programs cannot replace it.
+Without them Swatter cannot kill programs that run as administrator. **Start with Windows** solves this: after one prompt it copies `swatter.exe` to `C:\Program Files\Swatter` and creates a `Swatter` task in Task Scheduler. This also happens when Swatter is installed in another folder: the copy lives in a folder that only administrators can change, so other programs cannot replace it.
 
 Turning the setting off deletes the task. If Swatter is running from `C:\Program Files\Swatter` at that moment, exit it and delete the folder yourself.
 
 ## Updating
 
-Running a new `swatter.exe` while the old one works only opens the settings of the old one. Exit Swatter from the tray, then run the new file. If **Start with Windows** is on, turn it off and on again so that the copy in `C:\Program Files\Swatter` is replaced too.
+**Installed:** run the new `swatter-setup.exe`. It closes the old version and replaces it, together with the autostart copy.
+
+**Portable:** running a new `swatter.exe` while the old one works only opens the settings of the old one. Exit Swatter from the tray, then run the new file. If **Start with Windows** is on, turn it off and on again so that the copy in `C:\Program Files\Swatter` is replaced too.
 
 ## Limits
 
@@ -98,6 +105,12 @@ Requires Windows 10 or 11 and Git Bash. `setup.sh` downloads Rust into `.rust` i
 ```
 
 The result is `target/release/swatter.exe`. In PowerShell use `.\dev.ps1` instead of `./dev.sh`.
+
+The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php), which the script downloads into `.inno` inside the project. The result is `target/installer/swatter-setup.exe`.
+
+```bash
+./installer/build.sh
+```
 
 ## Checks
 

@@ -12,13 +12,14 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::core::GUID;
 
 use crate::agent::{self, BACKGROUND_ARGUMENT};
-use crate::win;
+use crate::{launch, win};
 
 pub const ENABLE_ARGUMENT: &str = "--enable-autostart";
 pub const DISABLE_ARGUMENT: &str = "--disable-autostart";
 const TASK_NAME: &str = "Swatter";
 const PROGRAM_FILE: &str = "swatter.exe";
 const TASK_FILE: &str = "autostart.xml";
+const UNINSTALLER_FILE: &str = "unins000.exe";
 
 pub fn is_enabled() -> bool {
     folder().is_ok_and(|folder| folder.join(TASK_FILE).is_file())
@@ -32,6 +33,10 @@ pub fn request(is_enabled: bool) -> io::Result<bool> {
         DISABLE_ARGUMENT.to_owned()
     };
     win::run_elevated(&program, &arguments)
+}
+
+pub fn enable_for_session() -> io::Result<()> {
+    enable(&launch::session_user_id()?)
 }
 
 pub fn enable(user: &str) -> io::Result<()> {
@@ -60,9 +65,16 @@ pub fn enable(user: &str) -> io::Result<()> {
 
 pub fn disable() -> io::Result<()> {
     delete_task(TASK_NAME)?;
-    let folder = folder()?;
-    fs::remove_file(folder.join(TASK_FILE))?;
-    if fs::remove_file(folder.join(PROGRAM_FILE)).is_ok() {
+    remove_copy(&folder()?)
+}
+
+fn remove_copy(folder: &Path) -> io::Result<()> {
+    let task = folder.join(TASK_FILE);
+    if task.exists() {
+        fs::remove_file(task)?;
+    }
+    let is_installed = folder.join(UNINSTALLER_FILE).exists();
+    if !is_installed && fs::remove_file(folder.join(PROGRAM_FILE)).is_ok() {
         fs::remove_dir(folder)?;
     }
     Ok(())
@@ -188,6 +200,37 @@ mod tests {
         for text in ["", "Admin", "S-1-5<x>", "S-1-5 /tn"] {
             assert!(!is_user_id(text), "{text}");
         }
+    }
+
+    #[test]
+    fn turning_off_removes_the_copy_but_not_an_installed_program() {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = parent.path().join("Swatter");
+        let create = |names: &[&str]| {
+            fs::create_dir_all(&folder).unwrap();
+            for name in names {
+                fs::write(folder.join(name), "").unwrap();
+            }
+        };
+
+        create(&[TASK_FILE, PROGRAM_FILE]);
+        remove_copy(&folder).unwrap();
+        assert!(!folder.exists());
+        remove_copy(&folder).unwrap();
+
+        create(&[PROGRAM_FILE]);
+        remove_copy(&folder).unwrap();
+        assert!(!folder.exists());
+
+        create(&[TASK_FILE, PROGRAM_FILE, UNINSTALLER_FILE]);
+        remove_copy(&folder).unwrap();
+        assert!(!folder.join(TASK_FILE).exists());
+        assert!(folder.join(PROGRAM_FILE).exists());
+    }
+
+    #[test]
+    fn session_belongs_to_the_current_user() {
+        assert_eq!(launch::session_user_id().unwrap(), win::user_id().unwrap());
     }
 
     #[test]
