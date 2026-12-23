@@ -1,25 +1,31 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, c_void};
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::{io, mem};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HINSTANCE, HWND, LocalFree};
+use windows_core::PWSTR;
+use windows_sys::Win32::Foundation::{
+    CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LocalFree, POINT,
+};
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
 };
+use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::{
-    SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+    KF_FLAG_DEFAULT, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    SHGetKnownFolderPath, ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, RegisterClassExW, SW_SHOWNORMAL, WINDOW_EX_STYLE, WNDCLASSEXW, WNDPROC,
     WS_POPUP,
 };
+use windows_sys::core::{GUID, w};
 
 const TOKEN_USER_WORDS: usize = 32;
 
@@ -27,10 +33,7 @@ pub struct Handle(HANDLE);
 
 impl Handle {
     pub fn new(handle: HANDLE) -> io::Result<Self> {
-        if handle.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Self(handle))
+        check_handle(handle).map(Self)
     }
 
     pub const fn raw(&self) -> HANDLE {
@@ -48,26 +51,37 @@ pub fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain([0]).collect()
 }
 
-pub fn from_wide(text: &[u16]) -> String {
-    let end = text.iter().position(|unit| *unit == 0);
-    String::from_utf16_lossy(&text[..end.unwrap_or(text.len())])
-}
-
-pub fn copy_text(text: &str, buffer: &mut [u16]) {
-    let Some(last) = buffer.len().checked_sub(1) else {
-        return;
-    };
-    buffer.fill(0);
-    for (place, unit) in buffer[..last].iter_mut().zip(text.encode_utf16()) {
-        *place = unit;
-    }
-}
-
 pub fn check(result: i32) -> io::Result<()> {
     if result == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+pub fn check_handle(handle: *mut c_void) -> io::Result<*mut c_void> {
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(handle)
+}
+
+pub fn point(packed: LPARAM) -> POINT {
+    POINT {
+        x: i32::from(packed as i16),
+        y: i32::from((packed >> 16) as i16),
+    }
+}
+
+pub fn known_folder(id: &GUID) -> io::Result<PathBuf> {
+    let mut path = null_mut();
+    let status =
+        unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT as u32, null_mut(), &raw mut path) };
+    if status < 0 {
+        return Err(io::Error::from_raw_os_error(status));
+    }
+    let folder = unsafe { PWSTR(path).display().to_string() };
+    unsafe { CoTaskMemFree(path.cast()) };
+    Ok(folder.into())
 }
 
 pub fn instance() -> HINSTANCE {
@@ -84,7 +98,7 @@ pub fn create_window(class: &str, procedure: WNDPROC, style: WINDOW_EX_STYLE) ->
         ..Default::default()
     };
     unsafe { RegisterClassExW(&raw const description) };
-    let window = unsafe {
+    check_handle(unsafe {
         CreateWindowExW(
             style,
             name.as_ptr(),
@@ -99,11 +113,7 @@ pub fn create_window(class: &str, procedure: WNDPROC, style: WINDOW_EX_STYLE) ->
             instance(),
             null(),
         )
-    };
-    if window.is_null() {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(window)
+    })
 }
 
 pub fn process_token(process: &Handle, access: u32) -> io::Result<Handle> {
@@ -153,11 +163,29 @@ pub fn token_user_id(token: &Handle) -> io::Result<String> {
     let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
     let mut text = null_mut();
     check(unsafe { ConvertSidToStringSidW(user.User.Sid, &raw mut text) })?;
-    let length = (0..).take_while(|index| unsafe { *text.add(*index) } != 0);
-    let units = unsafe { std::slice::from_raw_parts(text, length.count()) };
-    let id = String::from_utf16_lossy(units);
+    let id = unsafe { PWSTR(text).display().to_string() };
     unsafe { LocalFree(text.cast()) };
     Ok(id)
+}
+
+pub fn run_elevated(program: &Path, arguments: &str) -> io::Result<bool> {
+    let file = wide(program);
+    let parameters = wide(arguments);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: w!("runas"),
+        lpFile: file.as_ptr(),
+        lpParameters: parameters.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    check(unsafe { ShellExecuteExW(&raw mut info) })?;
+    let process = Handle::new(info.hProcess)?;
+    let mut code = 1;
+    unsafe { WaitForSingleObject(process.raw(), INFINITE) };
+    check(unsafe { GetExitCodeProcess(process.raw(), &raw mut code) })?;
+    Ok(code == 0)
 }
 
 #[cfg(test)]
@@ -177,25 +205,4 @@ pub fn on_hidden_desktop(name: &str, check: fn()) {
     })
     .join()
     .unwrap();
-}
-
-pub fn run_elevated(program: &Path, arguments: &str) -> io::Result<bool> {
-    let verb = wide("runas");
-    let file = wide(program);
-    let parameters = wide(arguments);
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
-        lpVerb: verb.as_ptr(),
-        lpFile: file.as_ptr(),
-        lpParameters: parameters.as_ptr(),
-        nShow: SW_SHOWNORMAL,
-        ..Default::default()
-    };
-    check(unsafe { ShellExecuteExW(&raw mut info) })?;
-    let process = Handle::new(info.hProcess)?;
-    let mut code = 1;
-    unsafe { WaitForSingleObject(process.raw(), INFINITE) };
-    check(unsafe { GetExitCodeProcess(process.raw(), &raw mut code) })?;
-    Ok(code == 0)
 }

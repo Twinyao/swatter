@@ -70,7 +70,7 @@ fn own_name() -> Option<String> {
     file_name(&env::current_exe().ok()?)
 }
 
-pub fn name(id: u32) -> Option<String> {
+fn name(id: u32) -> Option<String> {
     let process = open(id, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
     file_name(&image_path(&process).ok()?)
 }
@@ -133,7 +133,7 @@ fn image_path(process: &Handle) -> io::Result<PathBuf> {
             &raw mut length,
         )
     })?;
-    Ok(PathBuf::from(win::from_wide(&buffer)))
+    Ok(String::from_utf16_lossy(&buffer[..length as usize]).into())
 }
 
 fn command_line(process: &Handle) -> Option<String> {
@@ -168,20 +168,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn protects_itself_under_any_file_name_and_the_windows_shell() {
-        let program = env::current_exe().unwrap();
+    fn protects_windows_and_itself_under_any_file_name() {
         for name in [
-            &*file_name(&program).unwrap(),
+            "CSRSS.exe",
+            "dwm.exe",
+            "Explorer.EXE",
             "StartMenuExperienceHost.exe",
             "SearchHost.exe",
+            "swatter.exe",
+            &own_name().unwrap(),
         ] {
-            assert!(is_protected(name), "{name}");
-        }
-    }
-
-    #[test]
-    fn protects_windows_and_itself() {
-        for name in ["CSRSS.exe", "dwm.exe", "Explorer.EXE", "swatter.exe"] {
             assert!(is_protected(name), "{name}");
         }
         assert!(!is_protected("notepad.exe"));

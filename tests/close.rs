@@ -6,8 +6,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use swatter::process::{self, Outcome};
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 struct Victim(Child);
@@ -41,12 +41,9 @@ impl Drop for Victim {
     }
 }
 
-fn wait_for<T>(mut find: impl FnMut() -> Option<T>) -> T {
+fn wait_until(is_done: impl Fn() -> bool) {
     let deadline = Instant::now() + TIMEOUT;
-    loop {
-        if let Some(found) = find() {
-            return found;
-        }
+    while !is_done() {
         assert!(Instant::now() < deadline, "timed out");
         thread::sleep(Duration::from_millis(20));
     }
@@ -76,13 +73,13 @@ fn starts_a_closed_program_again() {
         again = again.display()
     );
     let victim = Victim::start("cmd.exe", &["/d", "/c", &script]);
-    wait_for(|| mark.exists().then_some(()));
+    wait_until(|| mark.exists());
     let Outcome::Closed { launch, .. } = process::close(victim.0.id()) else {
         panic!("not closed");
     };
     assert!(!again.exists());
     launch.start().unwrap();
-    wait_for(|| again.exists().then_some(()));
+    wait_until(|| again.exists());
 }
 
 #[test]

@@ -51,7 +51,6 @@ Filename: "{app}\swatter.exe"; Parameters: "--disable-autostart"; Flags: runhidd
 
 [Code]
 const
-  QuitRequest = $8005;
   CloseRequest = $0010;
   Attempts = 50;
   AttemptDelay = 100;
@@ -84,9 +83,11 @@ begin
   end;
 end;
 
-function FindSettings: HWND;
+function FindSwatter: HWND;
 begin
-  Result := FindWindowByWindowName('Swatter – Settings');
+  Result := FindWindowByClassName('SwatterAgent');
+  if Result = 0 then
+    Result := FindWindowByWindowName('Swatter – Settings');
   if Result = 0 then
     Result := FindWindowByWindowName('Swatter – Настройки');
 end;
@@ -94,18 +95,14 @@ end;
 procedure CloseSwatter;
 var
   Attempt: Integer;
-  Agent, Settings: HWND;
+  Window: HWND;
 begin
   for Attempt := 1 to Attempts do
   begin
-    Agent := FindWindowByClassName('SwatterAgent');
-    Settings := FindSettings;
-    if (Agent = 0) and (Settings = 0) then
+    Window := FindSwatter;
+    if Window = 0 then
       Break;
-    if Agent <> 0 then
-      PostMessage(Agent, QuitRequest, 0, 0)
-    else
-      PostMessage(Settings, CloseRequest, 0, 0);
+    PostMessage(Window, CloseRequest, 0, 0);
     Sleep(AttemptDelay);
   end;
   Sleep(AttemptDelay);

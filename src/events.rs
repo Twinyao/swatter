@@ -19,6 +19,7 @@ pub enum Event {
     HotkeysPaused,
     TimerElapsed(usize),
     QuitRequested,
+    StartAgainChosen,
     ExitChosen,
 }
 

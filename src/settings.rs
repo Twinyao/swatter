@@ -2,28 +2,27 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
+use windows_sys::Win32::UI::Shell::FOLDERID_RoamingAppData;
 
 use crate::hotkey::Hotkey;
+use crate::win;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Theme {
-    #[default]
     System,
     Dark,
     Light,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Language {
-    #[default]
     System,
     Russian,
     English,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OnClose {
-    #[default]
     Ask,
     Hide,
     Exit,
@@ -53,7 +52,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn file() -> PathBuf {
-        dirs::config_dir()
+        win::known_folder(&FOLDERID_RoamingAppData)
             .unwrap_or_default()
             .join("Swatter")
             .join("settings.json")

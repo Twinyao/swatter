@@ -4,23 +4,23 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_LARGE_ICON, NIIF_USER, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
-    Shell_NotifyIconW,
+    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NINF_KEY,
+    NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, GetSystemMetrics, HICON, IMAGE_ICON,
     LR_DEFAULTCOLOR, LoadImageW, MF_STRING, PostMessageW, SM_CXICON, SM_CXSMICON,
     SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    WM_CONTEXTMENU, WM_NULL, WM_USER,
+    WM_CONTEXTMENU, WM_NULL,
 };
+use windows_sys::core::w;
 
 use crate::events::Event;
-use crate::win::{copy_text, instance, wide};
+use crate::win::{instance, point, wide};
 
 const ICON_ID: u32 = 1;
 const ICON_RESOURCE: usize = 1;
-const SELECTED_BY_KEY: u32 = NIN_SELECT + 1;
-const NOTIFICATION_CLICKED: u32 = WM_USER + 5;
+const SELECTED_BY_KEY: u32 = NIN_SELECT | NINF_KEY;
 const PREFERRED_APP_MODE_ORDINAL: usize = 135;
 const ALLOW_DARK: i32 = 1;
 
@@ -114,23 +114,19 @@ impl Drop for Tray {
 }
 
 pub fn event(position: WPARAM, details: LPARAM) -> Option<Event> {
-    match low_word(details as usize) {
+    match (details & 0xFFFF) as u32 {
         WM_CONTEXTMENU => Some(Event::MenuRequested(point(position as isize))),
         NIN_SELECT | SELECTED_BY_KEY => Some(Event::SettingsRequested),
-        NOTIFICATION_CLICKED => Some(Event::NotificationClicked),
+        NIN_BALLOONUSERCLICK => Some(Event::NotificationClicked),
         _ => None,
     }
 }
 
-pub fn point(packed: LPARAM) -> POINT {
-    POINT {
-        x: i32::from(packed as i16),
-        y: i32::from((packed >> 16) as i16),
+fn copy_text(text: &str, buffer: &mut [u16]) {
+    let last = buffer.len() - 1;
+    for (place, unit) in buffer[..last].iter_mut().zip(text.encode_utf16()) {
+        *place = unit;
     }
-}
-
-const fn low_word(value: usize) -> u32 {
-    (value & 0xFFFF) as u32
 }
 
 fn load_icon(metric: i32) -> HICON {
@@ -150,7 +146,7 @@ fn load_icon(metric: i32) -> HICON {
 fn allow_dark_menus() {
     type SetPreferredAppMode = unsafe extern "system" fn(i32) -> i32;
     unsafe {
-        let library = LoadLibraryW(wide("uxtheme.dll").as_ptr());
+        let library = LoadLibraryW(w!("uxtheme.dll"));
         if library.is_null() {
             return;
         }

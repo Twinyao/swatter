@@ -33,6 +33,14 @@ pub struct Texts {
     pub theme_light: &'static str,
     pub language: &'static str,
     pub as_in_system: &'static str,
+    pub version: &'static str,
+    pub latest_version: &'static str,
+    pub new_version: &'static str,
+    pub check_for_updates: &'static str,
+    pub checking: &'static str,
+    pub download: &'static str,
+    pub updates_not_checked: &'static str,
+    pub page_not_opened: &'static str,
 }
 
 impl Texts {
@@ -83,6 +91,14 @@ static RUSSIAN: Texts = Texts {
     theme_light: "Светлая",
     language: "Язык",
     as_in_system: "Как в системе",
+    version: "Версия",
+    latest_version: "У вас последняя версия",
+    new_version: "Вышла новая версия",
+    check_for_updates: "Проверить обновления",
+    checking: "Проверяю…",
+    download: "Скачать",
+    updates_not_checked: "Не удалось проверить обновления",
+    page_not_opened: "Не удалось открыть страницу загрузки",
 };
 
 static ENGLISH: Texts = Texts {
@@ -118,4 +134,12 @@ static ENGLISH: Texts = Texts {
     theme_light: "Light",
     language: "Language",
     as_in_system: "Same as system",
+    version: "Version",
+    latest_version: "You have the latest version",
+    new_version: "New version",
+    check_for_updates: "Check for updates",
+    checking: "Checking…",
+    download: "Download",
+    updates_not_checked: "Could not check for updates",
+    page_not_opened: "Could not open the download page",
 };

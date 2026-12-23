@@ -1,15 +1,10 @@
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::ptr::null_mut;
 use std::{env, fs, io};
 
-use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-use windows_sys::Win32::UI::Shell::{
-    FOLDERID_ProgramFiles, FOLDERID_System, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
-};
-use windows_sys::core::GUID;
+use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, FOLDERID_System};
 
 use crate::agent::{self, BACKGROUND_ARGUMENT};
 use crate::{launch, win};
@@ -41,16 +36,16 @@ pub fn enable_for_session() -> io::Result<()> {
 
 pub fn enable(user: &str) -> io::Result<()> {
     if !is_user_id(user) {
-        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        return Err(io::ErrorKind::InvalidInput.into());
     }
     let folder = folder()?;
     let installed = folder.join(PROGRAM_FILE);
     let current = env::current_exe()?;
     if !agent::stop_running() {
-        return Err(io::Error::from(io::ErrorKind::TimedOut));
+        return Err(io::ErrorKind::TimedOut.into());
     }
     fs::create_dir_all(&folder)?;
-    if !is_same_file(&current, &installed) {
+    if fs::read(&installed).ok() != Some(fs::read(&current)?) {
         fs::copy(&current, &installed)?;
     }
     let task = folder.join(TASK_FILE);
@@ -95,25 +90,11 @@ fn delete_task(name: &str) -> io::Result<()> {
 }
 
 fn folder() -> io::Result<PathBuf> {
-    Ok(known_folder(&FOLDERID_ProgramFiles)?.join("Swatter"))
-}
-
-fn known_folder(id: &GUID) -> io::Result<PathBuf> {
-    let mut path = null_mut();
-    let status =
-        unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT as u32, null_mut(), &raw mut path) };
-    if status < 0 {
-        return Err(io::Error::from_raw_os_error(status));
-    }
-    let length = (0..).take_while(|index| unsafe { *path.add(*index) } != 0);
-    let units = unsafe { std::slice::from_raw_parts(path, length.count()) };
-    let folder = PathBuf::from(String::from_utf16_lossy(units));
-    unsafe { CoTaskMemFree(path.cast()) };
-    Ok(folder)
+    Ok(win::known_folder(&FOLDERID_ProgramFiles)?.join("Swatter"))
 }
 
 fn schedule(arguments: &[&str], file: Option<&Path>) -> io::Result<()> {
-    let program = known_folder(&FOLDERID_System)?.join("schtasks.exe");
+    let program = win::known_folder(&FOLDERID_System)?.join("schtasks.exe");
     let output = Command::new(program)
         .args(arguments)
         .args(file)
@@ -126,20 +107,8 @@ fn schedule(arguments: &[&str], file: Option<&Path>) -> io::Result<()> {
     Err(io::Error::other(message))
 }
 
-fn is_same_file(first: &Path, second: &Path) -> bool {
-    match (first.canonicalize(), second.canonicalize()) {
-        (Ok(first), Ok(second)) => first == second,
-        _ => false,
-    }
-}
-
 fn definition(user: &str, program: &Path) -> String {
-    let program = program
-        .display()
-        .to_string()
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
+    let program = program.display().to_string().replace('&', "&amp;");
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">

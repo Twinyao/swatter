@@ -3,22 +3,21 @@ use std::io;
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateBitmap, DeleteObject};
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, DefWindowProcW, DestroyCursor, DestroyWindow, GetSystemMetrics, HCURSOR,
     HWND_TOPMOST, ICONINFO, LWA_ALPHA, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
     SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetCursor, SetLayeredWindowAttributes,
-    SetWindowPos, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETCURSOR, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SetWindowPos, USER_DEFAULT_SCREEN_DPI, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_RBUTTONUP,
+    WM_SETCURSOR, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
+use crate::cursor;
 use crate::events::{self, Event};
-use crate::win::create_window;
-use crate::{cursor, tray};
+use crate::win::{self, create_window};
 
 const ALMOST_INVISIBLE: u8 = 1;
-const DEFAULT_DPI: i32 = 96;
 
 thread_local! {
     static CURSOR: Cell<HCURSOR> = const { Cell::new(null_mut()) };
@@ -61,7 +60,7 @@ impl Drop for Target {
 }
 
 fn swatter_cursor() -> io::Result<HCURSOR> {
-    let size = cursor::SIZE * unsafe { GetDpiForSystem() } as i32 / DEFAULT_DPI;
+    let size = cursor::SIZE * unsafe { GetDpiForSystem() } as i32 / USER_DEFAULT_SCREEN_DPI as i32;
     let mut pixels = cursor::render(size as u32);
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
@@ -83,10 +82,7 @@ fn swatter_cursor() -> io::Result<HCURSOR> {
         DeleteObject(mask_bitmap);
         cursor
     };
-    if cursor.is_null() {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(cursor)
+    win::check_handle(cursor)
 }
 
 unsafe extern "system" fn overlay_procedure(
@@ -96,7 +92,7 @@ unsafe extern "system" fn overlay_procedure(
     second: LPARAM,
 ) -> LRESULT {
     let event = match message {
-        WM_LBUTTONUP => Event::TargetChosen(on_screen(second)),
+        WM_LBUTTONUP => Event::TargetChosen(on_screen(window, second)),
         WM_RBUTTONUP | WM_DISPLAYCHANGE => Event::TargetCancelled,
         WM_SETCURSOR => {
             unsafe { SetCursor(CURSOR.get()) };
@@ -108,12 +104,10 @@ unsafe extern "system" fn overlay_procedure(
     0
 }
 
-fn on_screen(position: LPARAM) -> POINT {
-    let point = tray::point(position);
-    POINT {
-        x: point.x + unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) },
-        y: point.y + unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) },
-    }
+fn on_screen(window: HWND, position: LPARAM) -> POINT {
+    let mut point = win::point(position);
+    unsafe { ClientToScreen(window, &raw mut point) };
+    point
 }
 
 #[cfg(test)]

@@ -18,7 +18,9 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=src/icon.rs");
     println!("cargo:rerun-if-changed=app.manifest");
     let mut resources = resource(0, 0, &[]);
-    let mut group = [0_u16, 1, 8].map(u16::to_le_bytes).concat();
+    let mut group = [0, 1, ICON_SIZES.len() as u16]
+        .map(u16::to_le_bytes)
+        .concat();
     for (id, size) in (1_u16..).zip(ICON_SIZES) {
         let image = bitmap(size);
         group.extend([size as u8, size as u8, 0, 0]);

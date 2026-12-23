@@ -1,5 +1,7 @@
 <div align="center">
 
+**English** · [Русский](README.ru.md)
+
 <img src="docs/icon.png" width="112" alt="">
 
 # Swatter
@@ -24,8 +26,8 @@ Swatter lives in the Windows tray and kills hung programs with a hotkey or a sin
 
 - **Point and click.** The cursor becomes a fly swatter. Click a window or its taskbar button.
 - **Undo a wrong swat.** Click the notification or use the tray menu to start the program again.
-- **Quiet.** No network access and no keyboard hooks, so typing is never slowed down.
-- **Careful.** It refuses to kill Windows itself.
+- **Quiet.** It goes online only when you check for updates and has no keyboard hooks, so typing is never slowed down.
+- **Careful.** It never touches Windows system processes.
 - **Simple.** Installer or a single portable `.exe`, English and Russian, dark and light theme.
 
 ## Hotkeys
@@ -69,7 +71,7 @@ The files are not signed yet, so Windows may warn about an unknown publisher. Ch
 | Close the active window | `Ctrl+Alt+F4` | Hotkey, click the button and press new keys |
 | Close the clicked window | `Win+F4` | Hotkey, click the button and press new keys |
 
-A hotkey needs two modifier keys, for example `Ctrl+Alt+K`. `F1`–`F12` also work with `Win` alone, and `F13`–`F24`, `Pause` and `ScrollLock` work without modifiers. Mouse buttons cannot be used.
+A hotkey needs at least two modifier keys, for example `Ctrl+Alt+K`. `F1`–`F12` also work with `Win` alone, and `F13`–`F24`, `Pause` and `ScrollLock` work without modifiers. Mouse buttons cannot be used.
 
 Settings are kept in `%APPDATA%\Swatter\settings.json`.
 
@@ -81,9 +83,11 @@ Windows system processes, the Start menu and search, File Explorer (it also draw
 
 Without them Swatter cannot kill programs that run as administrator. **Start with Windows** solves this: after one prompt it copies `swatter.exe` to `C:\Program Files\Swatter` and creates a `Swatter` task in Task Scheduler. This also happens when Swatter is installed in another folder: the copy lives in a folder that only administrators can change, so other programs cannot replace it.
 
-Turning the setting off deletes the task. If Swatter is running from `C:\Program Files\Swatter` at that moment, exit it and delete the folder yourself.
+Turning the setting off deletes the task. With the portable version the copy stays if Swatter is running from it: exit Swatter and delete `C:\Program Files\Swatter` yourself.
 
 ## Updating
+
+**Check for updates** in the settings asks GitHub for the latest release. If there is a newer one, **Download** opens its page in the browser. Swatter connects to the internet only when you press this button.
 
 **Installed:** run the new `swatter-setup.exe`. It closes the old version and replaces it, together with the autostart copy.
 

@@ -1,6 +1,7 @@
-use std::io;
 use std::path::PathBuf;
+use std::process::{Child, Command};
 use std::ptr::{null, null_mut};
+use std::{env, io};
 
 use windows_sys::Win32::Security::{
     DuplicateTokenEx, SecurityImpersonation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID,
@@ -14,7 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThrea
 
 use crate::win::{self, Handle, wide};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Launch {
     pub program: PathBuf,
     pub command_line: Option<String>,
@@ -76,6 +77,10 @@ impl Launch {
             .filter(|line| !line.trim().is_empty())
             .unwrap_or_else(|| format!("\"{}\"", self.program.display()))
     }
+}
+
+pub fn start_self(argument: &str) -> io::Result<Child> {
+    Command::new(env::current_exe()?).arg(argument).spawn()
 }
 
 pub fn session_user_id() -> io::Result<String> {

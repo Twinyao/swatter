@@ -12,5 +12,6 @@ pub mod target;
 pub mod taskbar;
 pub mod texts;
 pub mod tray;
+pub mod update;
 pub mod win;
 pub mod window;
