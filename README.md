@@ -74,7 +74,7 @@ The files are not signed yet, so Windows may warn about an unknown publisher. Ch
 
 A hotkey needs at least two modifier keys, for example `Ctrl+Alt+K`. `F1`–`F12` also work with `Win` alone, and `F13`–`F24`, `Pause` and `ScrollLock` work without modifiers. Mouse buttons cannot be used.
 
-Settings are kept in `%APPDATA%\Swatter\settings.json`. Uninstalling Swatter deletes them too. After the portable version, delete the `%APPDATA%\Swatter` folder yourself.
+The installed Swatter keeps its settings in `%APPDATA%\Swatter\settings.json`, uninstalling deletes them too. The portable version keeps them next to itself in `swatter-settings.json`.
 
 ## What it never kills
 
@@ -86,7 +86,7 @@ Windows system processes, the Start menu and search, File Explorer (it also draw
 
 **Installed:** run the new `swatter-setup.exe`. It closes the old version and replaces it.
 
-**Portable:** running a new `swatter-portable.exe` while the old one works only opens the settings of the old one. Exit Swatter from the tray, then run the new file. If the new file has a different name or folder, turn **Start with Windows** on again.
+**Portable:** running a new `swatter-portable.exe` while the old one works only opens the settings of the old one. Exit Swatter from the tray, put the new file into the same folder to keep the settings, and run it. If its name or folder is different, turn **Start with Windows** on again.
 
 ## Limits
 

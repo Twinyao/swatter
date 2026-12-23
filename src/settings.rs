@@ -1,11 +1,13 @@
 use std::path::{Path, PathBuf};
-use std::{fs, io};
+use std::{env, fs, io};
 
 use serde::{Deserialize, Serialize};
 use windows_sys::Win32::UI::Shell::FOLDERID_RoamingAppData;
 
 use crate::hotkey::Hotkey;
 use crate::win;
+
+const UNINSTALLER: &str = "unins000.exe";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Theme {
@@ -52,10 +54,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn file() -> PathBuf {
-        win::known_folder(&FOLDERID_RoamingAppData)
-            .unwrap_or_default()
-            .join("Swatter")
-            .join("settings.json")
+        file_for(&env::current_exe().unwrap_or_default())
     }
 
     pub fn load(file: &Path) -> Self {
@@ -73,6 +72,17 @@ impl Settings {
         fs::write(&draft, serde_json::to_vec_pretty(self)?)?;
         fs::rename(draft, file)
     }
+}
+
+fn file_for(program: &Path) -> PathBuf {
+    let is_installed = program.with_file_name(UNINSTALLER).exists();
+    if !is_installed {
+        return program.with_file_name("swatter-settings.json");
+    }
+    win::known_folder(&FOLDERID_RoamingAppData)
+        .unwrap_or_default()
+        .join("Swatter")
+        .join("settings.json")
 }
 
 #[cfg(test)]
@@ -100,5 +110,18 @@ mod tests {
         let partial = Settings::load(&file);
         assert_eq!(partial.close_hotkey.to_string(), "Ctrl+Shift+K");
         assert_eq!(partial.target_hotkey, Hotkey::TARGET);
+    }
+
+    #[test]
+    fn stay_next_to_the_program_unless_it_is_installed() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("swatter.exe");
+        let portable = folder.path().join("swatter-settings.json");
+        assert_eq!(file_for(&program), portable);
+
+        fs::write(folder.path().join(UNINSTALLER), "").unwrap();
+        let installed = file_for(&program);
+        assert!(installed.is_absolute() && installed.ends_with("Swatter/settings.json"));
+        assert!(!installed.starts_with(folder.path()));
     }
 }
