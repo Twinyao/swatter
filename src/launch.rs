@@ -1,20 +1,19 @@
-use std::io;
 use std::path::PathBuf;
-use std::ptr::{null, null_mut};
+use std::process::{Child, Command};
+use std::ptr::null;
+use std::{env, io};
 
-use windows_sys::Win32::Security::{
-    DuplicateTokenEx, SecurityImpersonation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID,
-    TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY, TokenPrimary,
+use windows_sys::Win32::System::Threading::{CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+use windows_sys::Win32::UI::Shell::{
+    PathGetArgsW, SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW,
 };
-use windows_sys::Win32::System::Threading::{
-    CreateProcessW, CreateProcessWithTokenW, OpenProcess, PROCESS_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
-};
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::core::{PCWSTR, w};
 
 use crate::win::{self, Handle, wide};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Launch {
     pub program: PathBuf,
     pub command_line: Option<String>,
@@ -26,51 +25,35 @@ impl Launch {
         let program = wide(&self.program);
         let folder = self.program.parent().map(wide);
         let folder = folder.as_ref().map_or(null(), Vec::as_ptr);
-        let mut command_line = wide(self.arguments());
+        let mut command_line = wide(self.full_command_line());
+        if self.is_elevated {
+            return start_elevated(&program, &command_line, folder);
+        }
         let startup = STARTUPINFOW {
             cb: size_of::<STARTUPINFOW>() as u32,
             ..Default::default()
         };
         let mut started = PROCESS_INFORMATION::default();
-        let must_drop_rights = !self.is_elevated && win::is_elevated(&win::current_process());
-        let succeeded = if must_drop_rights {
-            let token = shell_token()?;
-            unsafe {
-                CreateProcessWithTokenW(
-                    token.raw(),
-                    0,
-                    program.as_ptr(),
-                    command_line.as_mut_ptr(),
-                    0,
-                    null(),
-                    folder,
-                    &raw const startup,
-                    &raw mut started,
-                )
-            }
-        } else {
-            unsafe {
-                CreateProcessW(
-                    program.as_ptr(),
-                    command_line.as_mut_ptr(),
-                    null(),
-                    null(),
-                    0,
-                    0,
-                    null(),
-                    folder,
-                    &raw const startup,
-                    &raw mut started,
-                )
-            }
-        };
-        win::check(succeeded)?;
+        win::check(unsafe {
+            CreateProcessW(
+                program.as_ptr(),
+                command_line.as_mut_ptr(),
+                null(),
+                null(),
+                0,
+                0,
+                null(),
+                folder,
+                &raw const startup,
+                &raw mut started,
+            )
+        })?;
         drop(Handle::new(started.hThread));
         drop(Handle::new(started.hProcess));
         Ok(())
     }
 
-    fn arguments(&self) -> String {
+    fn full_command_line(&self) -> String {
         self.command_line
             .clone()
             .filter(|line| !line.trim().is_empty())
@@ -78,29 +61,22 @@ impl Launch {
     }
 }
 
-pub fn session_user_id() -> io::Result<String> {
-    win::token_user_id(&shell_token()?)
+pub fn start_self(argument: &str) -> io::Result<Child> {
+    Command::new(env::current_exe()?).arg(argument).spawn()
 }
 
-fn shell_token() -> io::Result<Handle> {
-    let mut id = 0;
-    unsafe { GetWindowThreadProcessId(GetShellWindow(), &raw mut id) };
-    let shell = Handle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id) })?;
-    let token = win::process_token(&shell, TOKEN_DUPLICATE)?;
-    let mut copy = null_mut();
-    win::check(unsafe {
-        DuplicateTokenEx(
-            token.raw(),
-            TOKEN_QUERY
-                | TOKEN_ASSIGN_PRIMARY
-                | TOKEN_DUPLICATE
-                | TOKEN_ADJUST_DEFAULT
-                | TOKEN_ADJUST_SESSIONID,
-            null(),
-            SecurityImpersonation,
-            TokenPrimary,
-            &raw mut copy,
-        )
-    })?;
-    Handle::new(copy)
+fn start_elevated(program: &[u16], command_line: &[u16], folder: PCWSTR) -> io::Result<()> {
+    win::start_com();
+    let mut request = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI,
+        hwnd: unsafe { GetActiveWindow() },
+        lpVerb: w!("runas"),
+        lpFile: program.as_ptr(),
+        lpParameters: unsafe { PathGetArgsW(command_line.as_ptr()) },
+        lpDirectory: folder,
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    win::check(unsafe { ShellExecuteExW(&raw mut request) })
 }

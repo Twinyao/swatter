@@ -2,11 +2,11 @@ use std::ptr::{null, null_mut};
 use std::thread;
 use std::time::Duration;
 
-use swatter::win::wide;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, WS_OVERLAPPEDWINDOW,
     WS_VISIBLE,
 };
+use windows_sys::core::w;
 
 const TIME_TO_HANG: Duration = Duration::from_secs(120);
 
@@ -15,8 +15,8 @@ fn main() {
     unsafe {
         CreateWindowExW(
             0,
-            wide("Static").as_ptr(),
-            wide("This window does not respond").as_ptr(),
+            w!("Static"),
+            w!("This window does not respond"),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
             200,
             200,

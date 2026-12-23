@@ -13,7 +13,6 @@ pub struct Texts {
     pub several_copies: &'static str,
     pub click_its_window: &'static str,
     pub not_closed: &'static str,
-    pub needs_rights: &'static str,
     pub not_started: &'static str,
     pub hotkey_taken: &'static str,
     pub hotkey_not_allowed: &'static str,
@@ -33,6 +32,14 @@ pub struct Texts {
     pub theme_light: &'static str,
     pub language: &'static str,
     pub as_in_system: &'static str,
+    pub version: &'static str,
+    pub latest_version: &'static str,
+    pub new_version: &'static str,
+    pub check_for_updates: &'static str,
+    pub checking: &'static str,
+    pub download: &'static str,
+    pub updates_not_checked: &'static str,
+    pub page_not_opened: &'static str,
 }
 
 impl Texts {
@@ -63,7 +70,6 @@ static RUSSIAN: Texts = Texts {
     several_copies: "Открыто несколько копий программы",
     click_its_window: "Нажмите на окно той, которую нужно закрыть",
     not_closed: "Не удалось закрыть",
-    needs_rights: "Нужны права администратора: включите запуск вместе с Windows",
     not_started: "Не удалось запустить",
     hotkey_taken: "Сочетание занято другой программой",
     hotkey_not_allowed: "Такое сочетание использовать нельзя",
@@ -83,6 +89,14 @@ static RUSSIAN: Texts = Texts {
     theme_light: "Светлая",
     language: "Язык",
     as_in_system: "Как в системе",
+    version: "Версия",
+    latest_version: "У вас последняя версия",
+    new_version: "Вышла новая версия",
+    check_for_updates: "Проверить обновления",
+    checking: "Проверяю…",
+    download: "Скачать",
+    updates_not_checked: "Не удалось проверить обновления",
+    page_not_opened: "Не удалось открыть страницу загрузки",
 };
 
 static ENGLISH: Texts = Texts {
@@ -98,7 +112,6 @@ static ENGLISH: Texts = Texts {
     several_copies: "Several copies of the program are open",
     click_its_window: "Click the window of the copy you want to close",
     not_closed: "Could not close",
-    needs_rights: "Administrator rights are needed: turn on \"Start with Windows\"",
     not_started: "Could not start",
     hotkey_taken: "Another program already uses this hotkey",
     hotkey_not_allowed: "This hotkey cannot be used",
@@ -118,4 +131,12 @@ static ENGLISH: Texts = Texts {
     theme_light: "Light",
     language: "Language",
     as_in_system: "Same as system",
+    version: "Version",
+    latest_version: "You have the latest version",
+    new_version: "New version",
+    check_for_updates: "Check for updates",
+    checking: "Checking…",
+    download: "Download",
+    updates_not_checked: "Could not check for updates",
+    page_not_opened: "Could not open the download page",
 };

@@ -1,29 +1,37 @@
-use std::process::Command;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
-use std::{env, io, thread};
+use std::{io, thread};
 
 use eframe::egui::{
     self, Align, Button, Color32, CursorIcon, IconData, Id, Layout, Modal, Response, Sense, Stroke,
     ThemePreference, Ui, ViewportBuilder, ViewportCommand, vec2,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use swatter::agent::{self, BACKGROUND_ARGUMENT, Request};
-use swatter::hotkey::{Hotkey, Modifiers, known_keys};
+use swatter::agent::{self, Request};
+use swatter::hotkey::{Hotkey, known_keys};
 use swatter::settings::{Language, OnClose, Settings, Theme};
 use swatter::texts::Texts;
+use swatter::update::{self, VERSION};
 use swatter::{autostart, icon};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, VK_CONTROL, VK_ESCAPE, VK_LWIN,
+    VK_MENU, VK_RWIN, VK_SHIFT,
 };
 
-const WINDOW_SIZE: [f32; 2] = [460.0, 280.0];
+const WINDOW_SIZE: [f32; 2] = [460.0, 316.0];
 const ICON_SIZE: u32 = 64;
 const ROW_HEIGHT: f32 = 30.0;
-const HOTKEY_WIDTH: f32 = 170.0;
+const BUTTON_WIDTH: f32 = 170.0;
 const SWITCH_SIZE: [f32; 2] = [36.0, 20.0];
+const MODIFIER_KEYS: [(u16, u32); 5] = [
+    (VK_CONTROL, MOD_CONTROL),
+    (VK_MENU, MOD_ALT),
+    (VK_SHIFT, MOD_SHIFT),
+    (VK_LWIN, MOD_WIN),
+    (VK_RWIN, MOD_WIN),
+];
 const RECORDING_LIMIT: Duration = Duration::from_secs(12);
 const RECORDING_POLL: Duration = Duration::from_millis(20);
 const ACCENT: Color32 = Color32::from_rgb(214, 58, 62);
@@ -40,6 +48,13 @@ struct Recording {
     is_ready: bool,
 }
 
+enum Update {
+    Unknown,
+    Checking(Receiver<io::Result<Option<String>>>),
+    Latest,
+    Available(String),
+}
+
 struct SettingsWindow {
     settings: Settings,
     texts: &'static Texts,
@@ -50,7 +65,7 @@ struct SettingsWindow {
     leaving: Option<OnClose>,
     title_theme: Option<egui::Theme>,
     is_autostart: bool,
-    autostart_change: Option<Receiver<io::Result<bool>>>,
+    update: Update,
     error: Option<String>,
 }
 
@@ -105,11 +120,11 @@ impl SettingsWindow {
             leaving: None,
             title_theme: None,
             is_autostart: autostart::is_enabled(),
-            autostart_change: None,
+            update: Update::Unknown,
             error: None,
         };
         window.apply_theme(&creation.egui_ctx);
-        window.save_quietly();
+        window.save_if_missing();
         window
     }
 
@@ -133,10 +148,20 @@ impl SettingsWindow {
             return;
         };
         self.title_theme = Some(theme);
-        repaint_title_bar(handle.hwnd.get() as _, theme == egui::Theme::Dark);
+        let is_dark = theme == egui::Theme::Dark;
+        for value in [!is_dark, is_dark].map(i32::from) {
+            unsafe {
+                DwmSetWindowAttribute(
+                    handle.hwnd.get() as HWND,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                    (&raw const value).cast(),
+                    size_of_val(&value) as u32,
+                );
+            }
+        }
     }
 
-    fn save_quietly(&self) {
+    fn save_if_missing(&self) {
         let file = Settings::file();
         if !file.exists() {
             let _ = self.settings.save(&file);
@@ -154,7 +179,6 @@ impl SettingsWindow {
             .err()
             .map(|error| error.to_string());
         self.is_reload_pending = true;
-        context.request_repaint();
     }
 
     fn start_recording(&mut self, context: &egui::Context, slot: Slot) {
@@ -177,8 +201,7 @@ impl SettingsWindow {
             || is_held(VK_ESCAPE)
             || context.input(|input| input.viewport().focused == Some(false));
         if is_abandoned {
-            self.recording = None;
-            self.is_reload_pending = true;
+            self.stop_recording();
             return;
         }
         let pressed = known_keys().find(|key| is_held(*key));
@@ -190,15 +213,18 @@ impl SettingsWindow {
             return;
         };
         let slot = recording.slot;
-        self.recording = None;
-        self.assign(
-            context,
-            slot,
-            Hotkey {
-                modifiers: held_modifiers(),
-                key,
-            },
-        );
+        let hotkey = Hotkey {
+            modifiers: held_modifiers(),
+            key,
+        };
+        self.stop_recording();
+        self.assign(context, slot, hotkey);
+    }
+
+    fn stop_recording(&mut self) {
+        if self.recording.take().is_some() {
+            self.is_reload_pending = true;
+        }
     }
 
     fn reload_agent(&mut self, context: &egui::Context) {
@@ -214,9 +240,10 @@ impl SettingsWindow {
     }
 
     fn assign(&mut self, context: &egui::Context, slot: Slot, hotkey: Hotkey) {
-        let other = match slot {
-            Slot::Close => self.settings.target_hotkey,
-            Slot::Target => self.settings.close_hotkey,
+        let mut settings = self.settings.clone();
+        let (changed, other) = match slot {
+            Slot::Close => (&mut settings.close_hotkey, settings.target_hotkey),
+            Slot::Target => (&mut settings.target_hotkey, settings.close_hotkey),
         };
         let problem = if !hotkey.is_allowed() {
             Some(self.texts.hotkey_not_allowed)
@@ -228,43 +255,65 @@ impl SettingsWindow {
             None
         };
         if let Some(problem) = problem {
-            self.is_reload_pending = true;
             self.error = Some(format!("{hotkey}: {problem}"));
             return;
         }
-        let mut settings = self.settings.clone();
-        match slot {
-            Slot::Close => settings.close_hotkey = hotkey,
-            Slot::Target => settings.target_hotkey = hotkey,
-        }
+        *changed = hotkey;
         self.change(context, settings);
     }
 
-    fn change_autostart(&mut self, context: &egui::Context) {
-        let (sender, receiver) = channel();
-        let context = context.clone();
-        let is_wanted = !self.is_autostart;
-        self.error = None;
-        self.autostart_change = Some(receiver);
-        thread::spawn(move || {
-            let _ = sender.send(autostart::request(is_wanted));
-            context.request_repaint();
-        });
+    fn change_autostart(&mut self) {
+        let changed = if self.is_autostart {
+            autostart::disable()
+        } else {
+            autostart::enable()
+        };
+        self.is_autostart = autostart::is_enabled();
+        self.error = changed
+            .is_err()
+            .then(|| self.texts.autostart_failed.to_owned());
     }
 
-    fn finish_autostart_change(&mut self) {
-        let Some(result) = self
-            .autostart_change
-            .as_ref()
-            .and_then(|receiver| receiver.try_recv().ok())
-        else {
+    fn finish_update_check(&mut self) {
+        let Update::Checking(receiver) = &self.update else {
             return;
         };
-        self.autostart_change = None;
-        self.is_autostart = autostart::is_enabled();
-        if !result.is_ok_and(|is_done| is_done) {
-            self.error = Some(self.texts.autostart_failed.to_owned());
-            start_agent_if_missing();
+        let Ok(result) = receiver.try_recv() else {
+            return;
+        };
+        self.update = match result {
+            Ok(Some(version)) => Update::Available(version),
+            Ok(None) => Update::Latest,
+            Err(_) => {
+                self.error = Some(self.texts.updates_not_checked.to_owned());
+                Update::Unknown
+            }
+        };
+    }
+
+    fn show_update(&mut self, ui: &mut Ui) {
+        let texts = self.texts;
+        let title = match &self.update {
+            Update::Unknown | Update::Checking(_) => format!("{} {VERSION}", texts.version),
+            Update::Latest => format!("{}: {VERSION}", texts.latest_version),
+            Update::Available(version) => format!("{}: {version}", texts.new_version),
+        };
+        let action = match &self.update {
+            Update::Unknown | Update::Latest => texts.check_for_updates,
+            Update::Checking(_) => texts.checking,
+            Update::Available(_) => texts.download,
+        };
+        let is_ready = !matches!(self.update, Update::Checking(_));
+        let is_available = matches!(self.update, Update::Available(_));
+        let button = wide_button(action, is_available);
+        if !show_row(ui, &title, |ui| ui.add_enabled(is_ready, button).clicked()) {
+            return;
+        }
+        self.error = None;
+        if !is_available {
+            self.update = Update::Checking(run_in_background(ui.ctx(), update::find_newer_version));
+        } else if update::open_download_page().is_err() {
+            self.error = Some(texts.page_not_opened.to_owned());
         }
     }
 
@@ -279,10 +328,7 @@ impl SettingsWindow {
             (false, Slot::Target) => self.settings.target_hotkey.to_string(),
         };
         let is_clicked = show_row(ui, title, |ui| {
-            let button = Button::new(text)
-                .selected(is_recording)
-                .min_size(vec2(HOTKEY_WIDTH, 0.0));
-            let response = ui.add(button);
+            let response = ui.add(wide_button(&text, is_recording));
             if response.clicked() {
                 response.surrender_focus();
             }
@@ -295,9 +341,7 @@ impl SettingsWindow {
 
     fn answer_close_request(&mut self, context: &egui::Context) {
         context.send_viewport_cmd(ViewportCommand::CancelClose);
-        if self.recording.take().is_some() {
-            self.is_reload_pending = true;
-        }
+        self.stop_recording();
         if self.settings.on_close == OnClose::Ask && agent::is_running() {
             self.is_asking = true;
             context.send_viewport_cmd(ViewportCommand::Minimized(false));
@@ -318,7 +362,7 @@ impl SettingsWindow {
                 ui.label(texts.hide_or_exit);
                 ui.checkbox(&mut self.is_choice_remembered, texts.remember);
                 ui.horizontal(|ui| {
-                    let hide = Button::new(texts.hide).fill(ACCENT);
+                    let hide = Button::new(texts.hide).selected(true);
                     let is_hidden = ui.add(hide).clicked();
                     let is_exited = ui.button(texts.exit).clicked();
                     match (is_hidden, is_exited) {
@@ -348,7 +392,7 @@ impl SettingsWindow {
         let Some(choice) = self.leaving else {
             return;
         };
-        if self.is_reload_pending || self.autostart_change.is_some() {
+        if self.is_reload_pending {
             return;
         }
         if choice == OnClose::Exit {
@@ -358,17 +402,17 @@ impl SettingsWindow {
     }
 }
 
-fn repaint_title_bar(window: HWND, is_dark: bool) {
-    for value in [!is_dark, is_dark].map(i32::from) {
-        unsafe {
-            DwmSetWindowAttribute(
-                window,
-                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-                (&raw const value).cast(),
-                size_of_val(&value) as u32,
-            );
-        }
-    }
+fn run_in_background<T: Send + 'static>(
+    context: &egui::Context,
+    task: impl FnOnce() -> T + Send + 'static,
+) -> Receiver<T> {
+    let (sender, receiver) = channel();
+    let context = context.clone();
+    thread::spawn(move || {
+        let _ = sender.send(task());
+        context.request_repaint();
+    });
+    receiver
 }
 
 impl eframe::App for SettingsWindow {
@@ -378,58 +422,45 @@ impl eframe::App for SettingsWindow {
             self.answer_close_request(context);
         }
         self.record(context);
-        self.finish_autostart_change();
+        self.finish_update_check();
         self.reload_agent(context);
         self.leave(context);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let context = ui.ctx().clone();
         let texts = self.texts;
         let mut settings = self.settings.clone();
         let frame = egui::Frame::central_panel(ui.style()).inner_margin(16.0);
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             show_row(ui, texts.theme, |ui| {
-                for (theme, title) in [
-                    (Theme::Light, texts.theme_light),
-                    (Theme::Dark, texts.theme_dark),
-                    (Theme::System, texts.as_in_system),
-                ] {
-                    ui.selectable_value(&mut settings.theme, theme, title);
-                }
+                ui.selectable_value(&mut settings.theme, Theme::Light, texts.theme_light);
+                ui.selectable_value(&mut settings.theme, Theme::Dark, texts.theme_dark);
+                ui.selectable_value(&mut settings.theme, Theme::System, texts.as_in_system);
             });
             show_row(ui, texts.language, |ui| {
-                for (language, title) in [
-                    (Language::English, "English"),
-                    (Language::Russian, "Русский"),
-                    (Language::System, texts.as_in_system),
-                ] {
-                    ui.selectable_value(&mut settings.language, language, title);
-                }
+                ui.selectable_value(&mut settings.language, Language::English, "English");
+                ui.selectable_value(&mut settings.language, Language::Russian, "Русский");
+                ui.selectable_value(&mut settings.language, Language::System, texts.as_in_system);
             });
             show_row(ui, texts.on_close, |ui| {
-                for (action, title) in [
-                    (OnClose::Exit, texts.exit),
-                    (OnClose::Hide, texts.hide),
-                    (OnClose::Ask, texts.ask),
-                ] {
-                    ui.selectable_value(&mut settings.on_close, action, title);
-                }
+                ui.selectable_value(&mut settings.on_close, OnClose::Exit, texts.exit);
+                ui.selectable_value(&mut settings.on_close, OnClose::Hide, texts.hide);
+                ui.selectable_value(&mut settings.on_close, OnClose::Ask, texts.ask);
             });
             show_row(ui, texts.autostart, |ui| {
-                let is_ready = self.autostart_change.is_none();
-                if show_switch(ui, self.is_autostart, is_ready).clicked() {
-                    self.change_autostart(&context);
+                if show_switch(ui, self.is_autostart).clicked() {
+                    self.change_autostart();
                 }
             });
             self.show_hotkey(ui, texts.close_window, Slot::Close);
             self.show_hotkey(ui, texts.close_by_click, Slot::Target);
+            self.show_update(ui);
             if let Some(error) = &self.error {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
         });
         if settings != self.settings {
-            self.change(&context, settings);
+            self.change(ui.ctx(), settings);
         }
         if self.is_asking {
             self.ask_how_to_close(ui);
@@ -447,21 +478,17 @@ fn show_row<T>(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui) -> T
     .inner
 }
 
-fn show_switch(ui: &mut Ui, is_on: bool, is_enabled: bool) -> Response {
-    let sense = if is_enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (area, response) = ui.allocate_exact_size(SWITCH_SIZE.into(), sense);
+fn wide_button(text: &str, is_selected: bool) -> Button<'_> {
+    Button::new(text)
+        .selected(is_selected)
+        .min_size(vec2(BUTTON_WIDTH, 0.0))
+}
+
+fn show_switch(ui: &mut Ui, is_on: bool) -> Response {
+    let (area, response) = ui.allocate_exact_size(SWITCH_SIZE.into(), Sense::click());
     let position = ui.ctx().animate_bool(response.id, is_on);
     let off = ui.visuals().widgets.inactive.bg_fill;
     let track = if is_on { ACCENT } else { off };
-    let track = if is_enabled {
-        track
-    } else {
-        track.gamma_multiply(0.5)
-    };
     let radius = area.height() / 2.0;
     let knob = egui::pos2(
         egui::lerp(area.left() + radius..=area.right() - radius, position),
@@ -482,20 +509,9 @@ fn is_held(key: u16) -> bool {
     unsafe { GetAsyncKeyState(i32::from(key)) < 0 }
 }
 
-fn held_modifiers() -> Modifiers {
-    Modifiers {
-        ctrl: is_held(VK_CONTROL),
-        alt: is_held(VK_MENU),
-        shift: is_held(VK_SHIFT),
-        win: is_held(VK_LWIN) || is_held(VK_RWIN),
-    }
-}
-
-fn start_agent_if_missing() {
-    if agent::is_running() {
-        return;
-    }
-    if let Ok(program) = env::current_exe() {
-        let _ = Command::new(program).arg(BACKGROUND_ARGUMENT).spawn();
-    }
+fn held_modifiers() -> u32 {
+    MODIFIER_KEYS
+        .iter()
+        .filter(|(key, _)| is_held(*key))
+        .fold(0, |held, (_, modifier)| held | modifier)
 }

@@ -1,13 +1,13 @@
-use std::process::{Child, Command};
+use std::io;
+use std::process::Child;
 use std::ptr::{null, null_mut};
-use std::time::{Duration, Instant};
-use std::{env, io, thread};
 
-use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows_sys::Win32::System::Threading::{HIGH_PRIORITY_CLASS, SetPriorityClass};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, HIGH_PRIORITY_CLASS, SetPriorityClass,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
-    VK_ESCAPE,
+    MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, DefWindowProcW, DestroyWindow, DispatchMessageW, EndMenu,
@@ -15,10 +15,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     PostMessageW, RegisterWindowMessageW, SW_RESTORE, SetForegroundWindow, SetTimer,
     ShowWindowAsync, WM_APP, WM_CLOSE, WM_HOTKEY, WM_TIMER, WS_EX_TOOLWINDOW,
 };
+use windows_sys::core::w;
 
 use crate::events::{self, Event};
-use crate::hotkey::{Hotkey, Modifiers};
-use crate::launch::Launch;
+use crate::hotkey::Hotkey;
+use crate::launch::{self, Launch};
 use crate::process::{self, Outcome};
 use crate::settings::Settings;
 use crate::target::Target;
@@ -40,10 +41,8 @@ const PAUSE_TIMER: usize = 1;
 const TRAY_TIMER: usize = 2;
 const PAUSE_LIMIT_MS: u32 = 15_000;
 const TRAY_RETRY_MS: u32 = 2_000;
-const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
-const QUIT_POLL: Duration = Duration::from_millis(50);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 #[repr(u32)]
 pub enum Request {
     OpenSettings = WM_APP + 2,
@@ -67,18 +66,6 @@ pub fn is_running() -> bool {
     find().is_some()
 }
 
-pub fn stop_running() -> bool {
-    let deadline = Instant::now() + QUIT_TIMEOUT;
-    send(Request::Quit);
-    while is_running() {
-        if Instant::now() > deadline {
-            return false;
-        }
-        thread::sleep(QUIT_POLL);
-    }
-    true
-}
-
 pub fn is_free(hotkey: Hotkey) -> bool {
     let is_registered = register(null_mut(), PROBE_HOTKEY_ID, hotkey);
     if is_registered {
@@ -88,7 +75,7 @@ pub fn is_free(hotkey: Hotkey) -> bool {
 }
 
 pub fn run(is_first_run: bool) -> io::Result<()> {
-    unsafe { SetPriorityClass(win::current_process().raw(), HIGH_PRIORITY_CLASS) };
+    unsafe { SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS) };
     let mut agent = Agent::new()?;
     agent.show_tray();
     agent.register_hotkeys();
@@ -117,6 +104,7 @@ struct Agent {
     can_start_from_notification: bool,
     settings_window: Option<Child>,
     is_active: bool,
+    must_close_settings: bool,
 }
 
 impl Agent {
@@ -137,6 +125,7 @@ impl Agent {
             can_start_from_notification: false,
             settings_window: None,
             is_active: true,
+            must_close_settings: false,
         })
     }
 
@@ -156,20 +145,17 @@ impl Agent {
             Event::SettingsRequested => self.open_settings(),
             Event::NotificationClicked if self.can_start_from_notification => self.start_again(),
             Event::NotificationClicked => {}
-            Event::TaskbarCreated => self.show_tray(),
-            Event::SettingsChanged => self.reload(),
             Event::HotkeysPaused => {
                 self.unregister_hotkeys();
                 unsafe { SetTimer(self.window, PAUSE_TIMER, PAUSE_LIMIT_MS, None) };
             }
-            Event::TimerElapsed(PAUSE_TIMER) => self.reload(),
-            Event::TimerElapsed(_) => self.show_tray(),
+            Event::SettingsChanged | Event::TimerElapsed(PAUSE_TIMER) => self.reload(),
+            Event::TaskbarCreated | Event::TimerElapsed(_) => self.show_tray(),
             Event::QuitRequested => self.is_active = false,
+            Event::StartAgainChosen => self.start_again(),
             Event::ExitChosen => {
-                if let Some(mut process) = self.settings_window.take() {
-                    let _ = process.kill();
-                }
                 self.is_active = false;
+                self.must_close_settings = true;
             }
         }
     }
@@ -216,12 +202,7 @@ impl Agent {
             Outcome::Protected(name) => self.notify(&name, self.texts.protected),
             Outcome::Failed { name, error } => {
                 let title = format!("{}: {name}", self.texts.not_closed);
-                let is_denied = error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32);
-                if is_denied && !win::is_elevated(&win::current_process()) {
-                    self.notify(&title, self.texts.needs_rights);
-                } else {
-                    self.notify(&title, &error.to_string());
-                }
+                self.notify(&title, &error.to_string());
             }
         }
     }
@@ -243,6 +224,7 @@ impl Agent {
             )
         } != 0
         {}
+        events::forget(|event| matches!(event, Event::CloseRequested | Event::TargetRequested));
     }
 
     fn start_again(&mut self) {
@@ -250,7 +232,10 @@ impl Agent {
         let Some((name, launch)) = self.last_closed.take() else {
             return;
         };
-        if let Err(error) = launch.start() {
+        unsafe { SetForegroundWindow(self.window) };
+        let started = launch.start();
+        self.forget_hotkeys();
+        if let Err(error) = started {
             let title = format!("{}: {name}", self.texts.not_started);
             self.notify(&title, &error.to_string());
             self.last_closed = Some((name, launch));
@@ -262,14 +247,11 @@ impl Agent {
             Ok(target) => target,
             Err(error) => return self.notify(self.texts.close_by_click, &error.to_string()),
         };
-        unsafe {
-            RegisterHotKey(
-                self.window,
-                ESCAPE_HOTKEY_ID,
-                MOD_NOREPEAT,
-                u32::from(VK_ESCAPE),
-            );
-        }
+        let escape = Hotkey {
+            modifiers: 0,
+            key: VK_ESCAPE,
+        };
+        register(self.window, ESCAPE_HOTKEY_ID, escape);
         self.target = Some(target);
     }
 
@@ -285,24 +267,20 @@ impl Agent {
             .last_closed
             .as_ref()
             .map(|(name, _)| format!("{}: {name}", self.texts.start_again));
-        let mut items: Vec<(&str, Option<Event>)> = vec![
-            (self.texts.settings, Some(Event::SettingsRequested)),
-            (&target, Some(Event::TargetRequested)),
+        let mut items = vec![
+            (self.texts.settings, Event::SettingsRequested),
+            (&target, Event::TargetRequested),
         ];
         if let Some(title) = &start_again {
-            items.push((title, None));
+            items.push((title, Event::StartAgainChosen));
         }
-        items.push((self.texts.exit, Some(Event::ExitChosen)));
+        items.push((self.texts.exit, Event::ExitChosen));
         let titles: Vec<&str> = items.iter().map(|(title, _)| *title).collect();
-        let chosen = self.tray.choose(point, &titles).map(|index| items[index].1);
-        if chosen.is_some() {
-            events::forget_menu_requests();
-        }
-        match chosen {
-            Some(Some(event)) => self.handle(event),
-            Some(None) => self.start_again(),
-            None => {}
-        }
+        let Some(index) = self.tray.choose(point, &titles) else {
+            return;
+        };
+        events::forget(|event| matches!(event, Event::MenuRequested(_)));
+        self.handle(items[index].1);
     }
 
     fn show_tray(&self) {
@@ -321,9 +299,7 @@ impl Agent {
         if show_open_settings() || is_starting {
             return;
         }
-        let started = env::current_exe()
-            .and_then(|program| Command::new(program).arg(SETTINGS_ARGUMENT).spawn());
-        match started {
+        match launch::start_self(SETTINGS_ARGUMENT) {
             Ok(process) => self.settings_window = Some(process),
             Err(error) => {
                 let title = format!("{}: {}", self.texts.not_started, self.texts.settings);
@@ -365,6 +341,11 @@ impl Drop for Agent {
         self.unregister_hotkeys();
         self.tray.hide();
         unsafe { DestroyWindow(self.window) };
+        if self.must_close_settings
+            && let Some(window) = find_settings()
+        {
+            unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
+        }
     }
 }
 
@@ -374,34 +355,23 @@ fn find() -> Option<HWND> {
 }
 
 fn register(window: HWND, id: i32, hotkey: Hotkey) -> bool {
-    let Modifiers {
-        ctrl,
-        alt,
-        shift,
-        win,
-    } = hotkey.modifiers;
-    let modifiers = [
-        (ctrl, MOD_CONTROL),
-        (alt, MOD_ALT),
-        (shift, MOD_SHIFT),
-        (win, MOD_WIN),
-    ]
-    .into_iter()
-    .filter(|(is_held, _)| *is_held)
-    .fold(MOD_NOREPEAT, |all, (_, modifier)| all | modifier);
+    let modifiers = hotkey.modifiers | MOD_NOREPEAT;
     unsafe { RegisterHotKey(window, id, modifiers, u32::from(hotkey.key)) != 0 }
 }
 
 fn taskbar_created() -> u32 {
-    unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) }
+    unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }
+}
+
+fn find_settings() -> Option<HWND> {
+    Texts::ALL
+        .iter()
+        .map(|texts| unsafe { FindWindowW(null(), wide(texts.window_title).as_ptr()) })
+        .find(|window| !window.is_null())
 }
 
 fn show_open_settings() -> bool {
-    let window = Texts::ALL
-        .iter()
-        .map(|texts| unsafe { FindWindowW(null(), wide(texts.window_title).as_ptr()) })
-        .find(|window| !window.is_null());
-    let Some(window) = window else {
+    let Some(window) = find_settings() else {
         return false;
     };
     unsafe {
@@ -419,10 +389,6 @@ unsafe extern "system" fn procedure(
     first: WPARAM,
     second: LPARAM,
 ) -> LRESULT {
-    let request = REQUESTS
-        .iter()
-        .find(|(request, _)| *request as u32 == message)
-        .map(|(_, event)| *event);
     let event = match message {
         WM_HOTKEY => match first as i32 {
             CLOSE_HOTKEY_ID => Some(Event::CloseRequested),
@@ -433,7 +399,10 @@ unsafe extern "system" fn procedure(
         WM_CLOSE => Some(Event::QuitRequested),
         TRAY_MESSAGE => tray::event(first, second),
         _ if message == taskbar_created() => Some(Event::TaskbarCreated),
-        _ => request,
+        _ => REQUESTS
+            .iter()
+            .find(|(request, _)| *request as u32 == message)
+            .map(|(_, event)| *event),
     };
     let Some(event) = event else {
         return unsafe { DefWindowProcW(window, message, first, second) };
@@ -447,7 +416,9 @@ unsafe extern "system" fn procedure(
 
 #[cfg(test)]
 mod tests {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_F24;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_F24,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         IsIconic, SW_MINIMIZE, SW_SHOWNOACTIVATE, SendMessageW, SetWindowTextW, ShowWindow,
     };
@@ -460,12 +431,7 @@ mod tests {
         on_hidden_desktop("SwatterNotificationTest", || {
             let mut agent = Agent::new().unwrap();
             let hotkey = Hotkey {
-                modifiers: Modifiers {
-                    ctrl: true,
-                    alt: true,
-                    shift: true,
-                    win: false,
-                },
+                modifiers: MOD_CONTROL | MOD_ALT | MOD_SHIFT,
                 key: VK_F24,
             };
             agent.settings.close_hotkey = hotkey;
@@ -483,6 +449,7 @@ mod tests {
             let mut message = MSG::default();
             let pressed = CLOSE_HOTKEY_ID as WPARAM;
             unsafe { PostMessageW(agent.window, WM_HOTKEY, pressed, 0) };
+            events::push(Event::CloseRequested);
             agent.close(std::process::id());
             let is_left = unsafe {
                 PeekMessageW(
@@ -494,6 +461,7 @@ mod tests {
                 )
             };
             assert_eq!(is_left, 0);
+            assert!(events::pop().is_none());
         });
     }
 

@@ -1,13 +1,11 @@
 use std::ffi::c_void;
-use std::ptr::null_mut;
 
 use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation2, IUIAutomationElement};
 use windows_core::{BOOL, GUID, HRESULT, IUnknown, PWSTR, Result, interface};
 
+use crate::win::start_com;
 use crate::window::{self, Window};
 
 const APPLICATION_RESOLVER: GUID = GUID::from_u128(0x660b90c8_73a9_4b58_8cae_355b7f55341b);
@@ -34,48 +32,41 @@ unsafe trait IApplicationResolver: IUnknown {
     ) -> HRESULT;
 }
 
-struct Applications(IApplicationResolver);
-
-impl Applications {
-    fn new() -> Result<Self> {
-        start_com();
-        unsafe { CoCreateInstance(&APPLICATION_RESOLVER, None, CLSCTX_INPROC_SERVER) }.map(Self)
-    }
-
-    fn of_window(&self, window: Window) -> Option<String> {
-        let mut id = PWSTR(null_mut());
-        let mut flags = [BOOL::default(); 3];
-        let [first, second, third] = &mut flags;
-        unsafe {
-            self.0
-                .id_of_window(HWND(window.raw()), &raw mut id, first, second, third)
-                .ok()
-                .ok()?;
-            let text = (!id.is_null()).then(|| id.to_string().ok()).flatten();
-            CoTaskMemFree(Some(id.0.cast()));
-            text
-        }
-    }
-}
-
 pub fn application_at(x: i32, y: i32) -> Option<String> {
     start_com();
     find_button(POINT { x, y }).ok().flatten()
 }
 
 pub fn processes_of(application: &str) -> Vec<u32> {
-    let Ok(applications) = Applications::new() else {
+    start_com();
+    let resolver = unsafe { CoCreateInstance(&APPLICATION_RESOLVER, None, CLSCTX_INPROC_SERVER) };
+    let Ok(resolver) = resolver else {
         return Vec::new();
     };
     let (visible, hidden): (Vec<Window>, Vec<Window>) = window::all()
         .into_iter()
-        .filter(|window| applications.of_window(*window).as_deref() == Some(application))
+        .filter(|window| application_of(&resolver, *window).as_deref() == Some(application))
         .partition(|window| window.is_visible());
     let found = owners(&visible);
     if found.is_empty() {
         return owners(&hidden);
     }
     found
+}
+
+fn application_of(resolver: &IApplicationResolver, window: Window) -> Option<String> {
+    let mut id = PWSTR::null();
+    let mut flags = [BOOL::default(); 3];
+    let [first, second, third] = &mut flags;
+    unsafe {
+        resolver
+            .id_of_window(HWND(window.raw()), &raw mut id, first, second, third)
+            .ok()
+            .ok()?;
+        let text = (!id.is_null()).then(|| id.to_string().ok()).flatten();
+        CoTaskMemFree(Some(id.0.cast()));
+        text
+    }
 }
 
 fn owners(windows: &[Window]) -> Vec<u32> {
@@ -102,8 +93,4 @@ fn find_button(point: POINT) -> Result<Option<String>> {
         }
     }
     Ok(None)
-}
-
-fn start_com() {
-    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
 }
