@@ -111,5 +111,8 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
+  begin
     CloseSwatter;
+    DelTree(ExpandConstant('{userappdata}\Swatter'), True, True, True);
+  end;
 end;

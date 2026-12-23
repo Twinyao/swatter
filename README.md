@@ -74,7 +74,7 @@ The files are not signed yet, so Windows may warn about an unknown publisher. Ch
 
 A hotkey needs at least two modifier keys, for example `Ctrl+Alt+K`. `F1`–`F12` also work with `Win` alone, and `F13`–`F24`, `Pause` and `ScrollLock` work without modifiers. Mouse buttons cannot be used.
 
-Settings are kept in `%APPDATA%\Swatter\settings.json`.
+Settings are kept in `%APPDATA%\Swatter\settings.json`. Uninstalling Swatter deletes them too. After the portable version, delete the `%APPDATA%\Swatter` folder yourself.
 
 ## What it never kills
 
