@@ -14,10 +14,9 @@ fn main() -> ExitCode {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let is_done = match arguments[..] {
         [SETTINGS_ARGUMENT] => settings_window::show().is_ok(),
-        [ENABLE_ARGUMENT] => autostart::enable_for_session().is_ok(),
-        [ENABLE_ARGUMENT, user] => autostart::enable(user).is_ok(),
+        [ENABLE_ARGUMENT] => autostart::enable().is_ok(),
         [DISABLE_ARGUMENT] => autostart::disable().is_ok(),
-        [BACKGROUND_ARGUMENT] => agent::stop_running() && agent::run(false).is_ok(),
+        [BACKGROUND_ARGUMENT] => agent::is_running() || agent::run(false).is_ok(),
         _ => agent::send(Request::OpenSettings) || agent::run(!Settings::file().exists()).is_ok(),
     };
     if is_done {

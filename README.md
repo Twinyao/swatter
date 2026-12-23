@@ -28,6 +28,7 @@ Swatter lives in the Windows tray and kills hung programs with a hotkey or a sin
 - **Undo a wrong swat.** Click the notification or use the tray menu to start the program again.
 - **Quiet.** It goes online only when you check for updates and has no keyboard hooks, so typing is never slowed down.
 - **Careful.** It never touches Windows system processes.
+- **No administrator rights.** Only the installer needs them. Swatter itself works without them and still kills a program that you started as administrator.
 - **Simple.** Installer or a single portable `.exe`, English and Russian, dark and light theme.
 
 ## Hotkeys
@@ -67,7 +68,7 @@ The files are not signed yet, so Windows may warn about an unknown publisher. Ch
 | Theme | Same as system | Dark or light |
 | Language | Same as system | English or Russian |
 | On window close | Ask | Minimize to the tray, exit, or ask every time |
-| Start with Windows | off | Starts Swatter at sign-in with administrator rights and without a prompt |
+| Start with Windows | off | Starts Swatter at sign-in |
 | Close the active window | `Ctrl+Alt+F4` | Hotkey, click the button and press new keys |
 | Close the clicked window | `Win+F4` | Hotkey, click the button and press new keys |
 
@@ -79,23 +80,19 @@ Settings are kept in `%APPDATA%\Swatter\settings.json`.
 
 Windows system processes, the Start menu and search, File Explorer (it also draws the taskbar), processes that Windows marks as critical, and Swatter itself.
 
-## Administrator rights
-
-Without them Swatter cannot kill programs that run as administrator. **Start with Windows** solves this: after one prompt it copies `swatter.exe` to `C:\Program Files\Swatter` and creates a `Swatter` task in Task Scheduler. This also happens when Swatter is installed in another folder: the copy lives in a folder that only administrators can change, so other programs cannot replace it.
-
-Turning the setting off deletes the task. With the portable version the copy stays if Swatter is running from it: exit Swatter and delete `C:\Program Files\Swatter` yourself.
-
 ## Updating
 
 **Check for updates** in the settings asks GitHub for the latest release. If there is a newer one, **Download** opens its page in the browser. Swatter connects to the internet only when you press this button.
 
-**Installed:** run the new `swatter-setup.exe`. It closes the old version and replaces it, together with the autostart copy.
+**Installed:** run the new `swatter-setup.exe`. It closes the old version and replaces it.
 
-**Portable:** running a new `swatter.exe` while the old one works only opens the settings of the old one. Exit Swatter from the tray, then run the new file. If **Start with Windows** is on, turn it off and on again so that the copy in `C:\Program Files\Swatter` is replaced too.
+**Portable:** running a new `swatter.exe` while the old one works only opens the settings of the old one. Exit Swatter from the tray, then run the new file. If the new file has a different name or folder, turn **Start with Windows** on again.
 
 ## Limits
 
 - A program is started again with the same arguments, but its working folder is the folder of its `.exe`.
+- If the program had administrator rights, Windows asks for your permission before it starts again.
+- If you start Swatter or its installer with **Run as administrator**, the programs that Swatter starts again get administrator rights too.
 - The swatter cannot be used over a game in exclusive full screen. Use the hotkey there.
 - One taskbar button can stand for several separate copies of a program. Swatter does not guess and asks to click the window instead.
 

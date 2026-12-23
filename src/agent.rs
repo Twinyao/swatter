@@ -1,10 +1,11 @@
+use std::io;
 use std::process::Child;
 use std::ptr::{null, null_mut};
-use std::time::{Duration, Instant};
-use std::{io, thread};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows_sys::Win32::System::Threading::{HIGH_PRIORITY_CLASS, SetPriorityClass};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, HIGH_PRIORITY_CLASS, SetPriorityClass,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE,
 };
@@ -40,8 +41,6 @@ const PAUSE_TIMER: usize = 1;
 const TRAY_TIMER: usize = 2;
 const PAUSE_LIMIT_MS: u32 = 15_000;
 const TRAY_RETRY_MS: u32 = 2_000;
-const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
-const QUIT_POLL: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy)]
 #[repr(u32)]
@@ -67,18 +66,6 @@ pub fn is_running() -> bool {
     find().is_some()
 }
 
-pub fn stop_running() -> bool {
-    let deadline = Instant::now() + QUIT_TIMEOUT;
-    send(Request::Quit);
-    while is_running() {
-        if Instant::now() > deadline {
-            return false;
-        }
-        thread::sleep(QUIT_POLL);
-    }
-    true
-}
-
 pub fn is_free(hotkey: Hotkey) -> bool {
     let is_registered = register(null_mut(), PROBE_HOTKEY_ID, hotkey);
     if is_registered {
@@ -88,7 +75,7 @@ pub fn is_free(hotkey: Hotkey) -> bool {
 }
 
 pub fn run(is_first_run: bool) -> io::Result<()> {
-    unsafe { SetPriorityClass(win::current_process().raw(), HIGH_PRIORITY_CLASS) };
+    unsafe { SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS) };
     let mut agent = Agent::new()?;
     agent.show_tray();
     agent.register_hotkeys();
@@ -215,12 +202,7 @@ impl Agent {
             Outcome::Protected(name) => self.notify(&name, self.texts.protected),
             Outcome::Failed { name, error } => {
                 let title = format!("{}: {name}", self.texts.not_closed);
-                let is_denied = error.kind() == io::ErrorKind::PermissionDenied;
-                if is_denied && !win::is_elevated(&win::current_process()) {
-                    self.notify(&title, self.texts.needs_rights);
-                } else {
-                    self.notify(&title, &error.to_string());
-                }
+                self.notify(&title, &error.to_string());
             }
         }
     }
@@ -242,6 +224,7 @@ impl Agent {
             )
         } != 0
         {}
+        events::forget(|event| matches!(event, Event::CloseRequested | Event::TargetRequested));
     }
 
     fn start_again(&mut self) {
@@ -249,7 +232,10 @@ impl Agent {
         let Some((name, launch)) = self.last_closed.take() else {
             return;
         };
-        if let Err(error) = launch.start() {
+        unsafe { SetForegroundWindow(self.window) };
+        let started = launch.start();
+        self.forget_hotkeys();
+        if let Err(error) = started {
             let title = format!("{}: {name}", self.texts.not_started);
             self.notify(&title, &error.to_string());
             self.last_closed = Some((name, launch));
@@ -293,7 +279,7 @@ impl Agent {
         let Some(index) = self.tray.choose(point, &titles) else {
             return;
         };
-        events::forget_menu_requests();
+        events::forget(|event| matches!(event, Event::MenuRequested(_)));
         self.handle(items[index].1);
     }
 
@@ -463,6 +449,7 @@ mod tests {
             let mut message = MSG::default();
             let pressed = CLOSE_HOTKEY_ID as WPARAM;
             unsafe { PostMessageW(agent.window, WM_HOTKEY, pressed, 0) };
+            events::push(Event::CloseRequested);
             agent.close(std::process::id());
             let is_left = unsafe {
                 PeekMessageW(
@@ -474,6 +461,7 @@ mod tests {
                 )
             };
             assert_eq!(is_left, 0);
+            assert!(events::pop().is_none());
         });
     }
 

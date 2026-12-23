@@ -1,210 +1,168 @@
-use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::{env, fs, io};
+use std::ptr::null_mut;
+use std::{env, io};
 
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, FOLDERID_System};
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
+use windows_sys::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, REG_SZ, RRF_RT_ANY, RRF_ZEROONFAILURE, RegDeleteKeyValueW,
+    RegGetValueW, RegSetKeyValueW,
+};
+use windows_sys::core::{PCWSTR, w};
 
-use crate::agent::{self, BACKGROUND_ARGUMENT};
-use crate::{launch, win};
+use crate::agent::BACKGROUND_ARGUMENT;
+use crate::win::wide;
 
 pub const ENABLE_ARGUMENT: &str = "--enable-autostart";
 pub const DISABLE_ARGUMENT: &str = "--disable-autostart";
-const TASK_NAME: &str = "Swatter";
-const PROGRAM_FILE: &str = "swatter.exe";
-const TASK_FILE: &str = "autostart.xml";
-const UNINSTALLER_FILE: &str = "unins000.exe";
+const STARTUP_COMMANDS: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+const STARTUP_SWITCHES: PCWSTR =
+    w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
+const ENTRY: PCWSTR = w!("Swatter");
+const SWITCH_LENGTH: usize = 6;
+const SWITCHED_OFF: u16 = 1;
 
 pub fn is_enabled() -> bool {
-    folder().is_ok_and(|folder| folder.join(TASK_FILE).is_file())
+    command().is_ok_and(|command| is_on(HKEY_CURRENT_USER, &command))
 }
 
-pub fn request(is_enabled: bool) -> io::Result<bool> {
-    let program = env::current_exe()?;
-    let arguments = if is_enabled {
-        format!("{ENABLE_ARGUMENT} {}", win::user_id()?)
-    } else {
-        DISABLE_ARGUMENT.to_owned()
-    };
-    win::run_elevated(&program, &arguments)
-}
-
-pub fn enable_for_session() -> io::Result<()> {
-    enable(&launch::session_user_id()?)
-}
-
-pub fn enable(user: &str) -> io::Result<()> {
-    if !is_user_id(user) {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let folder = folder()?;
-    let installed = folder.join(PROGRAM_FILE);
-    let current = env::current_exe()?;
-    if !agent::stop_running() {
-        return Err(io::ErrorKind::TimedOut.into());
-    }
-    fs::create_dir_all(&folder)?;
-    if fs::read(&installed).ok() != Some(fs::read(&current)?) {
-        fs::copy(&current, &installed)?;
-    }
-    let task = folder.join(TASK_FILE);
-    let created = fs::write(&task, utf16(&definition(user, &installed)))
-        .and_then(|()| schedule(&["/create", "/f", "/tn", TASK_NAME, "/xml"], Some(&task)));
-    if created.is_err() {
-        let _ = fs::remove_file(&task);
-        return created;
-    }
-    schedule(&["/run", "/tn", TASK_NAME], None)
+pub fn enable() -> io::Result<()> {
+    turn_on(HKEY_CURRENT_USER, &command()?)
 }
 
 pub fn disable() -> io::Result<()> {
-    delete_task(TASK_NAME)?;
-    remove_copy(&folder()?)
+    turn_off(HKEY_CURRENT_USER)
 }
 
-fn remove_copy(folder: &Path) -> io::Result<()> {
-    let task = folder.join(TASK_FILE);
-    if task.exists() {
-        fs::remove_file(task)?;
+fn command() -> io::Result<String> {
+    let program = env::current_exe()?;
+    Ok(format!("\"{}\" {BACKGROUND_ARGUMENT}", program.display()))
+}
+
+fn is_on(user: HKEY, command: &str) -> bool {
+    let found = read(user, STARTUP_COMMANDS, wide(command).len());
+    let switch = read(user, STARTUP_SWITCHES, SWITCH_LENGTH);
+    let is_this_copy = String::from_utf16_lossy(&found)
+        .trim_end_matches('\0')
+        .eq_ignore_ascii_case(command);
+    is_this_copy && switch[0] & SWITCHED_OFF == 0
+}
+
+fn turn_on(user: HKEY, command: &str) -> io::Result<()> {
+    let text = wide(command);
+    let size = size_of_val(&text[..]) as u32;
+    check(unsafe {
+        RegSetKeyValueW(
+            user,
+            STARTUP_COMMANDS,
+            ENTRY,
+            REG_SZ,
+            text.as_ptr().cast(),
+            size,
+        )
+    })?;
+    delete(user, STARTUP_SWITCHES)
+}
+
+fn turn_off(user: HKEY) -> io::Result<()> {
+    delete(user, STARTUP_COMMANDS)?;
+    delete(user, STARTUP_SWITCHES)
+}
+
+fn read(user: HKEY, key: PCWSTR, length: usize) -> Vec<u16> {
+    let mut value = vec![0; length];
+    let mut size = size_of_val(&value[..]) as u32;
+    unsafe {
+        RegGetValueW(
+            user,
+            key,
+            ENTRY,
+            RRF_RT_ANY | RRF_ZEROONFAILURE,
+            null_mut(),
+            value.as_mut_ptr().cast(),
+            &raw mut size,
+        )
+    };
+    value
+}
+
+fn delete(user: HKEY, key: PCWSTR) -> io::Result<()> {
+    let code = unsafe { RegDeleteKeyValueW(user, key, ENTRY) };
+    if code == ERROR_FILE_NOT_FOUND {
+        return Ok(());
     }
-    let is_installed = folder.join(UNINSTALLER_FILE).exists();
-    if !is_installed && fs::remove_file(folder.join(PROGRAM_FILE)).is_ok() {
-        fs::remove_dir(folder)?;
+    check(code)
+}
+
+fn check(code: WIN32_ERROR) -> io::Result<()> {
+    if code != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(code as i32));
     }
     Ok(())
 }
 
-fn is_user_id(text: &str) -> bool {
-    text.starts_with("S-1-")
-        && text
-            .chars()
-            .all(|letter| letter.is_ascii_alphanumeric() || letter == '-')
-}
-
-fn delete_task(name: &str) -> io::Result<()> {
-    if schedule(&["/query", "/tn", name], None).is_err() {
-        return Ok(());
-    }
-    schedule(&["/delete", "/f", "/tn", name], None)
-}
-
-fn folder() -> io::Result<PathBuf> {
-    Ok(win::known_folder(&FOLDERID_ProgramFiles)?.join("Swatter"))
-}
-
-fn schedule(arguments: &[&str], file: Option<&Path>) -> io::Result<()> {
-    let program = win::known_folder(&FOLDERID_System)?.join("schtasks.exe");
-    let output = Command::new(program)
-        .args(arguments)
-        .args(file)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-    Err(io::Error::other(message))
-}
-
-fn definition(user: &str, program: &Path) -> String {
-    let program = program.display().to_string().replace('&', "&amp;");
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <Triggers>
-    <LogonTrigger>
-      <Enabled>true</Enabled>
-      <UserId>{user}</UserId>
-    </LogonTrigger>
-  </Triggers>
-  <Principals>
-    <Principal id="Author">
-      <UserId>{user}</UserId>
-      <LogonType>InteractiveToken</LogonType>
-      <RunLevel>HighestAvailable</RunLevel>
-    </Principal>
-  </Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>4</Priority>
-  </Settings>
-  <Actions Context="Author">
-    <Exec>
-      <Command>{program}</Command>
-      <Arguments>{BACKGROUND_ARGUMENT}</Arguments>
-    </Exec>
-  </Actions>
-</Task>
-"#
-    )
-}
-
-fn utf16(text: &str) -> Vec<u8> {
-    text.encode_utf16()
-        .fold(vec![0xFF, 0xFE], |mut bytes, unit| {
-            bytes.extend(unit.to_le_bytes());
-            bytes
-        })
-}
-
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::System::Registry::{
+        REG_BINARY, RegCloseKey, RegCreateKeyW, RegDeleteTreeW,
+    };
+
     use super::*;
 
-    #[test]
-    fn task_starts_the_installed_copy_with_full_rights() {
-        let task = definition("S-1-5-21-1", Path::new(r"C:\A & B\swatter.exe"));
-        assert!(task.contains(r"<Command>C:\A &amp; B\swatter.exe</Command>"));
-        assert!(task.contains("<RunLevel>HighestAvailable</RunLevel>"));
-        assert_eq!(task.matches("<UserId>S-1-5-21-1</UserId>").count(), 2);
+    const COMMAND: &str = r#""C:\Мои программы\swatter.exe" --background"#;
+    const OFF_IN_TASK_MANAGER: [u8; 12] = [3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+
+    struct TestUser {
+        folder: Vec<u16>,
+        key: HKEY,
     }
 
-    #[test]
-    fn tells_a_user_id_from_other_text() {
-        assert!(is_user_id("S-1-5-21-1004336348-1177238915-1001"));
-        for text in ["", "Admin", "S-1-5<x>", "S-1-5 /tn"] {
-            assert!(!is_user_id(text), "{text}");
+    impl TestUser {
+        fn new(name: &str) -> Self {
+            let folder = wide(format!(r"Software\{name}-{}", std::process::id()));
+            let mut key = null_mut();
+            let code = unsafe { RegCreateKeyW(HKEY_CURRENT_USER, folder.as_ptr(), &raw mut key) };
+            check(code).unwrap();
+            Self { folder, key }
+        }
+    }
+
+    impl Drop for TestUser {
+        fn drop(&mut self) {
+            unsafe {
+                RegCloseKey(self.key);
+                RegDeleteTreeW(HKEY_CURRENT_USER, self.folder.as_ptr());
+            }
         }
     }
 
     #[test]
-    fn turning_off_removes_the_copy_but_not_an_installed_program() {
-        let parent = tempfile::tempdir().unwrap();
-        let folder = parent.path().join("Swatter");
-        let create = |names: &[&str]| {
-            fs::create_dir_all(&folder).unwrap();
-            for name in names {
-                fs::write(folder.join(name), "").unwrap();
-            }
-        };
+    fn autostart_is_on_only_for_the_copy_that_windows_starts() {
+        let user = TestUser::new("SwatterAutostartTest");
+        assert!(!is_on(user.key, COMMAND));
+        turn_off(user.key).unwrap();
 
-        create(&[TASK_FILE, PROGRAM_FILE]);
-        remove_copy(&folder).unwrap();
-        assert!(!folder.exists());
-        remove_copy(&folder).unwrap();
+        turn_on(user.key, COMMAND).unwrap();
+        assert!(is_on(user.key, COMMAND));
+        assert!(is_on(user.key, &COMMAND.replace("C:", "c:")));
+        assert!(!is_on(user.key, &COMMAND.replace("C:", "D:")));
+        assert!(!is_on(user.key, &COMMAND.replace("C:", r"C:\Swatter")));
+        assert!(!is_on(user.key, &COMMAND.replace("Мои ", "")));
 
-        create(&[PROGRAM_FILE]);
-        remove_copy(&folder).unwrap();
-        assert!(!folder.exists());
-
-        create(&[TASK_FILE, PROGRAM_FILE, UNINSTALLER_FILE]);
-        remove_copy(&folder).unwrap();
-        assert!(!folder.join(TASK_FILE).exists());
-        assert!(folder.join(PROGRAM_FILE).exists());
+        turn_off(user.key).unwrap();
+        assert!(!is_on(user.key, COMMAND));
     }
 
     #[test]
-    fn session_belongs_to_the_current_user() {
-        assert_eq!(launch::session_user_id().unwrap(), win::user_id().unwrap());
-    }
+    fn autostart_follows_the_switch_in_task_manager() {
+        let user = TestUser::new("SwatterSwitchTest");
+        turn_on(user.key, COMMAND).unwrap();
+        let size = OFF_IN_TASK_MANAGER.len() as u32;
+        let switch = OFF_IN_TASK_MANAGER.as_ptr().cast();
+        let code =
+            unsafe { RegSetKeyValueW(user.key, STARTUP_SWITCHES, ENTRY, REG_BINARY, switch, size) };
+        check(code).unwrap();
+        assert!(!is_on(user.key, COMMAND));
 
-    #[test]
-    fn missing_task_does_not_stop_turning_autostart_off() {
-        let name = format!("SwatterTest-{}", std::process::id());
-        assert!(delete_task(&name).is_ok());
+        turn_on(user.key, COMMAND).unwrap();
+        assert!(is_on(user.key, COMMAND));
     }
 }

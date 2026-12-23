@@ -29,16 +29,14 @@ thread_local! {
 
 pub fn push(event: Event) {
     if matches!(event, Event::MenuRequested(_)) {
-        forget_menu_requests();
+        forget(|event| matches!(event, Event::MenuRequested(_)));
     }
     QUEUE.with_borrow_mut(|queue| queue.push_back(event));
     unsafe { PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0) };
 }
 
-pub fn forget_menu_requests() {
-    QUEUE.with_borrow_mut(|queue| {
-        queue.retain(|event| !matches!(event, Event::MenuRequested(_)));
-    });
+pub fn forget(is_outdated: fn(&Event) -> bool) {
+    QUEUE.with_borrow_mut(|queue| queue.retain(|event| !is_outdated(event)));
 }
 
 pub fn pop() -> Option<Event> {

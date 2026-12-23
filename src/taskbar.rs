@@ -1,12 +1,11 @@
 use std::ffi::c_void;
 
 use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation2, IUIAutomationElement};
 use windows_core::{BOOL, GUID, HRESULT, IUnknown, PWSTR, Result, interface};
 
+use crate::win::start_com;
 use crate::window::{self, Window};
 
 const APPLICATION_RESOLVER: GUID = GUID::from_u128(0x660b90c8_73a9_4b58_8cae_355b7f55341b);
@@ -94,8 +93,4 @@ fn find_button(point: POINT) -> Result<Option<String>> {
         }
     }
     Ok(None)
-}
-
-fn start_com() {
-    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
 }

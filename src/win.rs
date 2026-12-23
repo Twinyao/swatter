@@ -1,33 +1,22 @@
 use std::ffi::{OsStr, c_void};
+use std::io;
 use std::os::windows::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::{io, mem};
 
 use windows_core::PWSTR;
-use windows_sys::Win32::Foundation::{
-    CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LocalFree, POINT,
-};
-use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, POINT};
 use windows_sys::Win32::Security::{
-    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
 };
-use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
-};
-use windows_sys::Win32::UI::Shell::{
-    KF_FLAG_DEFAULT, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-    SHGetKnownFolderPath, ShellExecuteExW,
-};
+use windows_sys::Win32::System::Threading::OpenProcessToken;
+use windows_sys::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, RegisterClassExW, SW_SHOWNORMAL, WINDOW_EX_STYLE, WNDCLASSEXW, WNDPROC,
-    WS_POPUP,
+    CreateWindowExW, RegisterClassExW, WINDOW_EX_STYLE, WNDCLASSEXW, WNDPROC, WS_POPUP,
 };
-use windows_sys::core::{GUID, w};
-
-const TOKEN_USER_WORDS: usize = 32;
+use windows_sys::core::GUID;
 
 pub struct Handle(HANDLE);
 
@@ -84,6 +73,10 @@ pub fn known_folder(id: &GUID) -> io::Result<PathBuf> {
     Ok(folder.into())
 }
 
+pub fn start_com() {
+    unsafe { CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) };
+}
+
 pub fn instance() -> HINSTANCE {
     unsafe { GetModuleHandleW(null()) }
 }
@@ -116,14 +109,10 @@ pub fn create_window(class: &str, procedure: WNDPROC, style: WINDOW_EX_STYLE) ->
     })
 }
 
-pub fn process_token(process: &Handle, access: u32) -> io::Result<Handle> {
-    let mut token = null_mut();
-    check(unsafe { OpenProcessToken(process.raw(), access, &raw mut token) })?;
-    Handle::new(token)
-}
-
 pub fn is_elevated(process: &Handle) -> bool {
-    let Ok(token) = process_token(process, TOKEN_QUERY) else {
+    let mut token = null_mut();
+    unsafe { OpenProcessToken(process.raw(), TOKEN_QUERY, &raw mut token) };
+    let Ok(token) = Handle::new(token) else {
         return false;
     };
     let mut elevation = TOKEN_ELEVATION::default();
@@ -138,54 +127,6 @@ pub fn is_elevated(process: &Handle) -> bool {
         )
     };
     succeeded != 0 && elevation.TokenIsElevated != 0
-}
-
-pub fn current_process() -> Handle {
-    Handle(unsafe { GetCurrentProcess() })
-}
-
-pub fn user_id() -> io::Result<String> {
-    token_user_id(&process_token(&current_process(), TOKEN_QUERY)?)
-}
-
-pub fn token_user_id(token: &Handle) -> io::Result<String> {
-    let mut buffer = [0_u64; TOKEN_USER_WORDS];
-    let mut returned = 0;
-    check(unsafe {
-        GetTokenInformation(
-            token.raw(),
-            TokenUser,
-            buffer.as_mut_ptr().cast(),
-            mem::size_of_val(&buffer) as u32,
-            &raw mut returned,
-        )
-    })?;
-    let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
-    let mut text = null_mut();
-    check(unsafe { ConvertSidToStringSidW(user.User.Sid, &raw mut text) })?;
-    let id = unsafe { PWSTR(text).display().to_string() };
-    unsafe { LocalFree(text.cast()) };
-    Ok(id)
-}
-
-pub fn run_elevated(program: &Path, arguments: &str) -> io::Result<bool> {
-    let file = wide(program);
-    let parameters = wide(arguments);
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
-        lpVerb: w!("runas"),
-        lpFile: file.as_ptr(),
-        lpParameters: parameters.as_ptr(),
-        nShow: SW_SHOWNORMAL,
-        ..Default::default()
-    };
-    check(unsafe { ShellExecuteExW(&raw mut info) })?;
-    let process = Handle::new(info.hProcess)?;
-    let mut code = 1;
-    unsafe { WaitForSingleObject(process.raw(), INFINITE) };
-    check(unsafe { GetExitCodeProcess(process.raw(), &raw mut code) })?;
-    Ok(code == 0)
 }
 
 #[cfg(test)]

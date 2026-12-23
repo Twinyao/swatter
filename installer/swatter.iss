@@ -27,10 +27,8 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [CustomMessages]
-en.Autostart=Start with Windows, with administrator rights
-ru.Autostart=Запускать вместе с Windows, с правами администратора
-en.AutostartStatus=Setting up autostart...
-ru.AutostartStatus=Настройка автозапуска...
+en.Autostart=Start with Windows
+ru.Autostart=Запускать вместе с Windows
 
 [Tasks]
 Name: "autostart"; Description: "{cm:Autostart}"; Flags: unchecked
@@ -42,8 +40,8 @@ Source: "..\target\release\swatter.exe"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{autoprograms}\Swatter"; Filename: "{app}\swatter.exe"
 
 [Run]
-Filename: "{app}\swatter.exe"; Parameters: "--enable-autostart"; StatusMsg: "{cm:AutostartStatus}"; Flags: runhidden; Check: MustEnableAutostart
-Filename: "{app}\swatter.exe"; Parameters: "--disable-autostart"; StatusMsg: "{cm:AutostartStatus}"; Flags: runhidden; Check: MustDisableAutostart
+Filename: "{app}\swatter.exe"; Parameters: "--enable-autostart"; Flags: runhidden runasoriginaluser; Tasks: autostart
+Filename: "{app}\swatter.exe"; Parameters: "--disable-autostart"; Flags: runhidden runasoriginaluser; Tasks: not autostart; Check: IsAutostartOn and not WizardSilent
 Filename: "{app}\swatter.exe"; Description: "{cm:LaunchProgram,Swatter}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -51,6 +49,8 @@ Filename: "{app}\swatter.exe"; Parameters: "--disable-autostart"; Flags: runhidd
 
 [Code]
 const
+  StartupCommands = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  StartupSwitches = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run';
   CloseRequest = $0010;
   Attempts = 50;
   AttemptDelay = 100;
@@ -59,18 +59,12 @@ var
   AreTasksShown: Boolean;
 
 function IsAutostartOn: Boolean;
+var
+  Switch: AnsiString;
 begin
-  Result := FileExists(ExpandConstant('{commonpf}\Swatter\autostart.xml'));
-end;
-
-function MustEnableAutostart: Boolean;
-begin
-  Result := WizardIsTaskSelected('autostart') or (WizardSilent and IsAutostartOn);
-end;
-
-function MustDisableAutostart: Boolean;
-begin
-  Result := IsAutostartOn and not MustEnableAutostart;
+  Result := RegValueExists(HKEY_CURRENT_USER, StartupCommands, 'Swatter');
+  if RegQueryBinaryValue(HKEY_CURRENT_USER, StartupSwitches, 'Swatter', Switch) then
+    Result := Result and ((Ord(Switch[1]) and 1) = 0);
 end;
 
 procedure CurPageChanged(CurPageID: Integer);

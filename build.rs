@@ -9,9 +9,22 @@ use std::{env, fs, io};
 const ICON_SIZES: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 128];
 const TYPE_ICON: u16 = 3;
 const TYPE_ICON_GROUP: u16 = 14;
+const TYPE_VERSION: u16 = 16;
 const TYPE_MANIFEST: u16 = 24;
 const LANGUAGE_NEUTRAL: u16 = 0;
 const FLAGS: u16 = 0x1030;
+const BINARY: u16 = 0;
+const TEXT: u16 = 1;
+const ENGLISH: u16 = 0x0409;
+const UNICODE: u16 = 0x04B0;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const DETAILS: [(&str, &str); 5] = [
+    ("CompanyName", "Twinyao"),
+    ("FileDescription", "Swatter"),
+    ("FileVersion", VERSION),
+    ("ProductName", "Swatter"),
+    ("ProductVersion", VERSION),
+];
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=src/drawing.rs");
@@ -30,6 +43,7 @@ fn main() -> io::Result<()> {
         resources.extend(resource(TYPE_ICON, id, &image));
     }
     resources.extend(resource(TYPE_ICON_GROUP, 1, &group));
+    resources.extend(resource(TYPE_VERSION, 1, &version_info()));
     resources.extend(resource(TYPE_MANIFEST, 1, &fs::read("app.manifest")?));
 
     let folder = env::var("OUT_DIR").map_err(io::Error::other)?;
@@ -48,8 +62,76 @@ fn resource(kind: u16, id: u16, data: &[u8]) -> Vec<u8> {
     bytes.extend([flags, LANGUAGE_NEUTRAL].map(u16::to_le_bytes).concat());
     bytes.extend([0_u32, 0].map(u32::to_le_bytes).concat());
     bytes.extend(data);
-    bytes.resize(bytes.len().next_multiple_of(4), 0);
+    align(&mut bytes);
     bytes
+}
+
+fn align(bytes: &mut Vec<u8>) {
+    bytes.resize(bytes.len().next_multiple_of(4), 0);
+}
+
+fn version_info() -> Vec<u8> {
+    let details = DETAILS
+        .map(|(name, text)| version_block(name, TEXT, &wide(text), &[]))
+        .concat();
+    let table = format!("{ENGLISH:04X}{UNICODE:04X}");
+    let table = version_block(&table, TEXT, &[], &details);
+    let language = [ENGLISH, UNICODE].map(u16::to_le_bytes).concat();
+    let language = version_block("Translation", BINARY, &language, &[]);
+    let parts = [
+        version_block("StringFileInfo", TEXT, &[], &table),
+        version_block("VarFileInfo", TEXT, &[], &language),
+    ];
+    version_block(
+        "VS_VERSION_INFO",
+        BINARY,
+        &version_numbers(),
+        &parts.concat(),
+    )
+}
+
+fn version_numbers() -> Vec<u8> {
+    let numbers: Vec<u32> = VERSION.split('.').flat_map(str::parse).collect();
+    let high = numbers[0] << 16 | numbers[1];
+    let low = numbers[2] << 16;
+    [
+        0xFEEF_04BD,
+        0x0001_0000,
+        high,
+        low,
+        high,
+        low,
+        0x3F,
+        0,
+        0x0004_0004,
+        1,
+        0,
+        0,
+        0,
+    ]
+    .map(u32::to_le_bytes)
+    .concat()
+}
+
+fn version_block(name: &str, kind: u16, value: &[u8], children: &[u8]) -> Vec<u8> {
+    let unit = if kind == TEXT { 2 } else { 1 };
+    let value_length = (value.len() / unit) as u16;
+    let mut bytes = [0, value_length, kind].map(u16::to_le_bytes).concat();
+    bytes.extend(wide(name));
+    align(&mut bytes);
+    bytes.extend(value);
+    align(&mut bytes);
+    bytes.extend(children);
+    let length = bytes.len() as u16;
+    bytes[..2].copy_from_slice(&length.to_le_bytes());
+    bytes
+}
+
+fn wide(text: &str) -> Vec<u8> {
+    text.encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect()
 }
 
 fn bitmap(size: u32) -> Vec<u8> {

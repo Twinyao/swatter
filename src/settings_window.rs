@@ -7,12 +7,12 @@ use eframe::egui::{
     ThemePreference, Ui, ViewportBuilder, ViewportCommand, vec2,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use swatter::agent::{self, BACKGROUND_ARGUMENT, Request};
+use swatter::agent::{self, Request};
 use swatter::hotkey::{Hotkey, known_keys};
 use swatter::settings::{Language, OnClose, Settings, Theme};
 use swatter::texts::Texts;
 use swatter::update::{self, VERSION};
-use swatter::{autostart, icon, launch};
+use swatter::{autostart, icon};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -65,7 +65,6 @@ struct SettingsWindow {
     leaving: Option<OnClose>,
     title_theme: Option<egui::Theme>,
     is_autostart: bool,
-    autostart_change: Option<Receiver<io::Result<bool>>>,
     update: Update,
     error: Option<String>,
 }
@@ -121,7 +120,6 @@ impl SettingsWindow {
             leaving: None,
             title_theme: None,
             is_autostart: autostart::is_enabled(),
-            autostart_change: None,
             update: Update::Unknown,
             error: None,
         };
@@ -264,28 +262,16 @@ impl SettingsWindow {
         self.change(context, settings);
     }
 
-    fn change_autostart(&mut self, context: &egui::Context) {
-        let is_wanted = !self.is_autostart;
-        self.error = None;
-        self.autostart_change = Some(run_in_background(context, move || {
-            autostart::request(is_wanted)
-        }));
-    }
-
-    fn finish_autostart_change(&mut self) {
-        let Some(result) = self
-            .autostart_change
-            .as_ref()
-            .and_then(|receiver| receiver.try_recv().ok())
-        else {
-            return;
+    fn change_autostart(&mut self) {
+        let changed = if self.is_autostart {
+            autostart::disable()
+        } else {
+            autostart::enable()
         };
-        self.autostart_change = None;
         self.is_autostart = autostart::is_enabled();
-        if !matches!(result, Ok(true)) {
-            self.error = Some(self.texts.autostart_failed.to_owned());
-            start_agent_if_missing();
-        }
+        self.error = changed
+            .is_err()
+            .then(|| self.texts.autostart_failed.to_owned());
     }
 
     fn finish_update_check(&mut self) {
@@ -406,7 +392,7 @@ impl SettingsWindow {
         let Some(choice) = self.leaving else {
             return;
         };
-        if self.is_reload_pending || self.autostart_change.is_some() {
+        if self.is_reload_pending {
             return;
         }
         if choice == OnClose::Exit {
@@ -436,7 +422,6 @@ impl eframe::App for SettingsWindow {
             self.answer_close_request(context);
         }
         self.record(context);
-        self.finish_autostart_change();
         self.finish_update_check();
         self.reload_agent(context);
         self.leave(context);
@@ -463,10 +448,8 @@ impl eframe::App for SettingsWindow {
                 ui.selectable_value(&mut settings.on_close, OnClose::Ask, texts.ask);
             });
             show_row(ui, texts.autostart, |ui| {
-                let is_ready = self.autostart_change.is_none();
-                let switch = |ui: &mut Ui| show_switch(ui, self.is_autostart);
-                if ui.add_enabled(is_ready, switch).clicked() {
-                    self.change_autostart(ui.ctx());
+                if show_switch(ui, self.is_autostart).clicked() {
+                    self.change_autostart();
                 }
             });
             self.show_hotkey(ui, texts.close_window, Slot::Close);
@@ -531,10 +514,4 @@ fn held_modifiers() -> u32 {
         .iter()
         .filter(|(key, _)| is_held(*key))
         .fold(0, |held, (_, modifier)| held | modifier)
-}
-
-fn start_agent_if_missing() {
-    if !agent::is_running() {
-        let _ = launch::start_self(BACKGROUND_ARGUMENT);
-    }
 }
