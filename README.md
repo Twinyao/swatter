@@ -48,7 +48,7 @@ Both can be changed in the settings.
 The [latest release](../../releases/latest) has two files:
 
 - **`swatter-setup.exe`** installs Swatter into a folder and drive of your choice, adds it to the Start menu and can turn on **Start with Windows**. Remove it in **Settings → Apps** like any other program.
-- **`swatter.exe`** is portable: just run it.
+- **`swatter-portable.exe`** works without installation: just run it.
 
 The icon appears in the tray, click it to open the settings.
 
@@ -86,7 +86,7 @@ Windows system processes, the Start menu and search, File Explorer (it also draw
 
 **Installed:** run the new `swatter-setup.exe`. It closes the old version and replaces it.
 
-**Portable:** running a new `swatter.exe` while the old one works only opens the settings of the old one. Exit Swatter from the tray, then run the new file. If the new file has a different name or folder, turn **Start with Windows** on again.
+**Portable:** running a new `swatter-portable.exe` while the old one works only opens the settings of the old one. Exit Swatter from the tray, then run the new file. If the new file has a different name or folder, turn **Start with Windows** on again.
 
 ## Limits
 
@@ -107,7 +107,7 @@ Requires Windows 10 or 11 and Git Bash. `setup.sh` downloads Rust into `.rust` i
 
 The result is `target/release/swatter.exe`. In PowerShell use `.\dev.ps1` instead of `./dev.sh`.
 
-The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php), which the script downloads into `.inno` inside the project. The result is `target/installer/swatter-setup.exe`.
+The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php), which the script downloads into `.inno` inside the project. The results are `swatter-setup.exe` and `swatter-portable.exe` in `target/installer`.
 
 ```bash
 ./installer/build.sh

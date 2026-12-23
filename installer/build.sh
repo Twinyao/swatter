@@ -17,3 +17,4 @@ fi
 program_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -1)"
 "$root/dev.sh" build --release --locked
 "$compiler" /Qp "/DVersion=$program_version" "$(cygpath -w "$root/installer/swatter.iss")"
+cp "$root/target/release/swatter.exe" "$root/target/installer/swatter-portable.exe"
